@@ -88,6 +88,20 @@ object UnlockMethodStore {
     fun getCooldownStartedAt(context: Context, scope: String = ""): Long =
         prefs(context).getLong(k(KEY_COOLDOWN_STARTED_AT, scope), 0L)
 
+    // Raw SHA-256 PIN hash (same scheme as the desktop password), for sync.
+    fun pinHash(context: Context, scope: String = ""): String =
+        prefs(context).getString(k(KEY_PIN_HASH, scope), null) ?: ""
+
+    fun setPinHash(context: Context, hash: String, scope: String = "") {
+        val e = prefs(context).edit()
+        if (hash.isBlank()) e.remove(k(KEY_PIN_HASH, scope)) else e.putString(k(KEY_PIN_HASH, scope), hash)
+        e.apply()
+    }
+
+    fun setActivatedAt(context: Context, at: Long, scope: String = "") {
+        prefs(context).edit().putLong(k(KEY_ACTIVATED_AT, scope), at).apply()
+    }
+
     private fun hash(value: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         return bytes.joinToString("") { "%02x".format(it) }

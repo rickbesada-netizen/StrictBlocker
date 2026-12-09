@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -323,6 +324,13 @@ class ProfileFragment : Fragment() {
         val divider = view.findViewById<View>(R.id.devicesDivider)
         val header = view.findViewById<TextView>(R.id.devicesHeader)
         val container = view.findViewById<LinearLayout>(R.id.devicesContainer)
+
+        val syncRow = view.findViewById<View>(R.id.syncSettingsRow)
+        val syncSwitch = view.findViewById<SwitchCompat>(R.id.syncSettingsSwitch)
+        syncSwitch.setOnCheckedChangeListener(null)
+        syncSwitch.isChecked = CloudSync.settingsSyncEnabled
+        syncSwitch.setOnCheckedChangeListener { _, on -> CloudSync.settingsSyncEnabled = on }
+        syncRow.visibility = if (CloudSync.isSignedIn) View.VISIBLE else View.GONE
 
         if (CloudSync.isSignedIn) {
             status.text = "Signed in"
