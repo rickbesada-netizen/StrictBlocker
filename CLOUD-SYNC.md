@@ -16,10 +16,44 @@ Supabase account as the desktop app**.
 - **Locked devices stay locked:** while a device is in Strict Mode it ignores
   any remote change that would weaken it.
 
+## Settings + Strict Mode sync (Dec 2026)
+When you're signed in, **Profile → Account & sync → "Sync settings & Strict
+Mode"** (on by default; the desktop app has the same switch under Account &
+sync) keeps these the same on every device on the account, phone *and* PC:
+
+- **Strict Mode** on/off, plus its unlock setup: timer length and start time
+  (so the timer runs out at the same moment everywhere), PIN/password,
+  cooldown, and the follow-schedule ranges
+- the **weekly unlock window**
+- the **porn / adult filter** on/off
+- phone settings: the Strict options (uninstall lock, device settings, recent
+  apps, split screen, reinstalled apps), block virtual browsers, block
+  unsupported browsers, block-screen message, break length, breaks per day,
+  startup lock time
+- PC settings: browser enforcement and the app allow-list
+
+**Rules that keep it strict:**
+- Anything *stricter* always syncs: Strict on, a longer timer, a protection
+  switched on, fewer or shorter breaks.
+- Anything that would *weaken* a device that's in Strict Mode is refused. The
+  one exception is "Strict off", which a locked device accepts only if it could
+  turn Strict off itself right then: its timer has run out, it's outside its
+  schedule, and the weekly window (if on) is open. PIN, cooldown and charger
+  only count as met because the other device already checked them.
+- When a device refuses a change, it sends its own stricter state back, so the
+  strictest state ends up on every device.
+
+Needs the `synced_settings` table + `merge_synced_settings` function. Run the
+bottom section of `desktop/supabase/schema.sql` once in Supabase → SQL Editor.
+Each device patches only the sections it changed, so phone and PC don't
+overwrite each other (unlike the older `configs` row).
+
 ## How it's built (for reference)
 - `cloud/CloudSync.kt` — sign in/up/out, device registration, push/pull of the
   block-lists JSON blob, and realtime subscriptions for configs + commands.
-- `cloud/CloudModels.kt` — the `configs` / `devices` / `commands` row shapes.
+- `cloud/CloudModels.kt` — the `configs` / `devices` / `commands` / `synced_settings` row shapes.
+- `cloud/SettingsSync.kt` — prefs ⇄ shared settings shape + the "never weaken a locked device" rules
+  (desktop twin: `desktop/src/main/settingsSync.js`).
 - `AppBlockerApp.kt` — initialises the cloud layer once at process start.
 - `BlockListStore` now pushes on every save and can apply a remote list set.
 - Only devices running **this** app sync with each other (configs are tagged

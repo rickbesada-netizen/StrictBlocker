@@ -40,6 +40,10 @@ function defaults() {
     // client values, safe to store. Rick can also hardcode them in sync.js.
     cloudUrl: '',
     cloudAnonKey: '',
+    // Signed in: also sync Strict Mode (on/off, timer, password, schedule), the
+    // weekly window, the adult filter and PC settings with the user's other
+    // devices (phone included). Locked devices are never weakened remotely.
+    syncSettings: true,
     // The single weekly window when Strict Mode / a frozen account can be turned
     // off. Everything is locked the rest of the week. Minimum 1 minute.
     weeklyWindow: { enabled: false, day: 0, start: '03:00', minutes: 1 },
@@ -90,6 +94,7 @@ class Store {
     if (d.adminPassword === undefined) d.adminPassword = '';
     if (d.cloudUrl === undefined) d.cloudUrl = '';
     if (d.cloudAnonKey === undefined) d.cloudAnonKey = '';
+    if (d.syncSettings === undefined) d.syncSettings = true;
     if (!d.weeklyWindow) d.weeklyWindow = { enabled: false, day: 0, start: '03:00', minutes: 1 };
     if (!Array.isArray(d.frozenAccounts)) d.frozenAccounts = [];
     d.lists = (d.lists || []).map(l => Object.assign({ exceptions: [] }, l, { strict: normalize(l.strict), exceptions: l.exceptions || [] }));

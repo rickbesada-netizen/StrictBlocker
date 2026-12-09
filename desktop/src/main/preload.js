@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('api', {
   cloudSend: (type, target) => ipcRenderer.invoke('cloud:send', { type, target }),
   cloudRemoveDevice: (id) => ipcRenderer.invoke('cloud:removeDevice', id),
   cloudRemoveOthers: () => ipcRenderer.invoke('cloud:removeOthers'),
+  cloudSyncSettings: (on) => ipcRenderer.invoke('cloud:syncSettings', on),
   cloudSetKeys: (url, anonKey) => ipcRenderer.invoke('cloud:setkeys', { url, anonKey }),
   onCloudChanged: (cb) => ipcRenderer.on('cloud:changed', () => cb())
 });

@@ -164,9 +164,14 @@ class StrictModeFragment : Fragment() {
         super.onResume()
         view?.let { renderState(it) }
         startClock()
+        // Re-render live when Strict Mode / its timer changes on another device.
+        com.example.appblocker.cloud.CloudSync.onRemoteSettingsApplied = {
+            handler.post { if (isAdded) view?.let { renderState(it) } }
+        }
     }
 
     override fun onPause() {
+        com.example.appblocker.cloud.CloudSync.onRemoteSettingsApplied = null
         super.onPause()
         clockTicker?.let { handler.removeCallbacks(it) }
     }
