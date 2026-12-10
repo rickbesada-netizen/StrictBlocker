@@ -72,6 +72,13 @@ class SelectOptionsActivity : AppCompatActivity() {
                 onChanged = { _, checked -> onDisableUninstall(checked) }
             ),
             OptionRow(
+                title = "Lock StrictBlocker updates",
+                description = "Off (recommended): StrictBlocker can still update itself during Strict Mode, and your lock, blockings and settings carry over. Only uninstalling stays blocked. On: no updates at all until Strict Mode ends.",
+                caveat = null,
+                isChecked = { StrictOptionsStore.isLockUpdates(this) },
+                onChanged = { _, checked -> StrictOptionsStore.setLockUpdates(this, checked) }
+            ),
+            OptionRow(
                 title = "Block sensitive settings",
                 description = "Settings stays usable, but the risky pages - StrictBlocker's own settings, its permissions, uninstall, device admin, and factory reset - are blocked while Strict Mode is active.",
                 caveat = null,

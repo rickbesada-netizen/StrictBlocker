@@ -95,6 +95,11 @@ class AppBlockAccessibilityService : AccessibilityService() {
         // removing ANY app goes through these, so they must stay usable - we only
         // ever close them when the screen names StrictBlocker itself (its own
         // uninstall), handled in checkTamper.
+        // Text on the per-app "Install unknown apps" permission page.
+        private val INSTALL_SOURCE_WORDS = listOf(
+            "allow from this source", "install unknown apps", "unknown sources"
+        )
+
         private val INSTALLER_PACKAGES = setOf(
             "com.android.packageinstaller", "com.google.android.packageinstaller",
             "com.samsung.android.packageinstaller", "com.miui.packageinstaller",
@@ -425,14 +430,26 @@ class AppBlockAccessibilityService : AccessibilityService() {
         // UNINSTALL here. Never block its updates/installs (so the app can update
         // itself over the top), and never block other apps' installs/uninstalls.
         if (pkg in INSTALLER_PACKAGES) {
-            // While Strict Mode is on, StrictBlocker can't be updated, reinstalled
-            // or uninstalled - turn Strict Mode off first. This blocks swapping in
-            // a weaker build mid-lock. (checkTamper only runs while Strict Mode is
-            // active, so installs are unaffected when it's off.) Other apps install
-            // and uninstall freely.
+            // Uninstalling StrictBlocker is ALWAYS blocked during Strict Mode.
+            // Updating it is allowed (Android only accepts an update signed with
+            // the same key and never silently downgrades, and Strict Mode +
+            // all settings survive the update) unless the "Lock StrictBlocker
+            // updates" option is on. Other apps install and uninstall freely.
             if (namesApp) {
-                kickOut("Turn off Strict Mode to update or remove StrictBlocker")
+                if (containsAny(root, UNINSTALL_WORDS)) {
+                    kickOut("Uninstalling StrictBlocker is blocked by Strict Mode")
+                } else if (StrictOptionsStore.isLockUpdates(context)) {
+                    kickOut("StrictBlocker updates are locked until Strict Mode ends")
+                }
             }
+            return
+        }
+        // The "Install unknown apps" page for StrictBlocker: the in-app updater
+        // needs it, and it can't be used to weaken anything, so let it through
+        // when updates are allowed.
+        if (namesApp && !StrictOptionsStore.isLockUpdates(context) &&
+            containsAny(root, INSTALL_SOURCE_WORDS) &&
+            !containsAny(root, UNINSTALL_WORDS) && !containsAny(root, DEVICE_ADMIN_WORDS)) {
             return
         }
         // On a permission DETAIL screen the app name plus a permission keyword
