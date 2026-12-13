@@ -285,6 +285,29 @@ if (gotLock) app.whenReady().then(() => {
     }
   });
   setInterval(() => { try { usbSync.tick(); } catch (e) {} }, 4000);
+  // A stick exported from a signed-in PC carries a one-time sign-in: use it if
+  // this PC isn't signed in yet, then remove it from the stick.
+  let stickSignInBusy = false;
+  const triedStickSignIns = new Set();
+  setInterval(async () => {
+    if (stickSignInBusy || sync.isSignedIn() || !sync.configured()) return;
+    for (const dir of usbSync.sticks()) {
+      const f = path.join(dir, 'account.json');
+      let acc; try { acc = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { continue; }
+      if (!acc || triedStickSignIns.has(acc.refresh_token)) continue;
+      triedStickSignIns.add(acc.refresh_token);
+      stickSignInBusy = true;
+      try {
+        const r = await sync.signInWithStick(acc);
+        if (r.ok) {
+          try { fs.unlinkSync(f); } catch (e) {}
+          if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+        }
+        // On failure (e.g. no internet) leave it on the stick to try again later.
+      } finally { stickSignInBusy = false; }
+      break;
+    }
+  }, 4000);
   setInterval(() => {
     ensureExtension(); // re-assert the force-install policy every 10s
     // Remember the first time the extension connects (unlocks hard enforcement).
@@ -621,6 +644,41 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('cloud:send', (_e, { type, target }) => sync.sendCommand(type, target));
   ipcMain.handle('cloud:removeDevice', (_e, id) => sync.removeDevice(id));
   ipcMain.handle('cloud:removeOthers', () => sync.removeOtherDevices());
+  // Export StrictBlocker (installer + settings + a one-time sign-in) to a stick.
+  ipcMain.handle('usb:export', async (_e, { password, includeInstaller } = {}) => {
+    let account = null;
+    if (sync.isSignedIn()) {             // check the password BEFORE picking a drive
+      const c = await sync.createStickSignIn(password);
+      if (c.error) return { error: c.error };
+      account = c.account;
+    }
+    const r = await dialog.showOpenDialog(win, { title: 'Pick your USB stick', buttonLabel: 'Export here', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    const root = r.filePaths[0];
+    try {
+      const dir = usbSync.setup(root);
+      if (account) fs.writeFileSync(path.join(dir, 'account.json'), JSON.stringify(account));
+      fs.writeFileSync(path.join(root, 'START HERE - StrictBlocker.txt'),
+        'To set StrictBlocker up on another PC:\r\n' +
+        '1. Plug this stick into the PC.\r\n' +
+        '2. Run StrictBlocker-Setup.exe from the stick.\r\n' +
+        '3. Open StrictBlocker with the stick still plugged in.\r\n' +
+        (account ? '   It signs in to ' + account.email + ' and loads all your settings.\r\n' : '   It loads all your settings from the stick.\r\n') +
+        '\r\nThe sign-in on this stick works once. Export again for each new PC.\r\n');
+    } catch (e) { return { error: 'Could not write to the stick: ' + (e.message || e) }; }
+    let installer = false, installerError = '';
+    if (includeInstaller !== false) {
+      try {
+        const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
+        const exe = data.exe || 'StrictBlocker-Setup-' + (data.version || app.getVersion()) + '.exe';
+        const tmp = path.join(root, 'StrictBlocker-Setup.exe.part');
+        await downloadTo(UPDATE_BASE + '/' + exe, tmp);
+        fs.renameSync(tmp, path.join(root, 'StrictBlocker-Setup.exe'));
+        installer = true;
+      } catch (e) { installerError = String(e.message || e); }
+    }
+    return { ok: true, root, installer, installerError, signedIn: !!account, email: account && account.email };
+  });
   ipcMain.handle('usb:status', () => usbSync ? usbSync.status() : null);
   ipcMain.handle('usb:setup', async () => {
     const r = await dialog.showOpenDialog(win, {

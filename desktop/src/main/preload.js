@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('api', {
   cloudRemoveOthers: () => ipcRenderer.invoke('cloud:removeOthers'),
   cloudSyncSettings: (on) => ipcRenderer.invoke('cloud:syncSettings', on),
   usbStatus: () => ipcRenderer.invoke('usb:status'),
+  usbExport: (opts) => ipcRenderer.invoke('usb:export', opts),
   usbSetup: () => ipcRenderer.invoke('usb:setup'),
   usbSyncNow: () => ipcRenderer.invoke('usb:syncNow'),
   usbEnabled: (on) => ipcRenderer.invoke('usb:enabled', on),

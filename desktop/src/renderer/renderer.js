@@ -992,6 +992,22 @@ if($('adminTeardownBtn')) $('adminTeardownBtn').onclick=async()=>{
 };
 renderAdminLockdown();
 
+// ---- Export to USB ----
+if($('exportCard')){
+  $('exportGo').onclick=async()=>{
+    const st=$('exportStatus'), btn=$('exportGo');
+    btn.disabled=true; st.textContent='Exporting… (downloading the installer can take a minute)';
+    try{
+      const r=await api.usbExport({ password:$('exportPassword').value, includeInstaller:$('exportInstaller').checked });
+      if(!r || r.canceled){ st.textContent=''; return; }
+      if(r.error){ st.textContent='⚠️ '+r.error; return; }
+      $('exportPassword').value='';
+      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null].filter(Boolean).join(', ')+'.'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
+      renderUsb();
+    } finally { btn.disabled=false; }
+  };
+}
+
 // ---- USB stick sync ----
 async function renderUsb(st){
   if(!$('usbCard') || !api.usbStatus) return;

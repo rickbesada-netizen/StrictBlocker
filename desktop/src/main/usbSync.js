@@ -173,6 +173,7 @@ function create(deps) {
   return {
     tick,
     setup,
+    sticks: findSticks,
     syncNow() { for (const d of findSticks()) syncWith(d); return status; },
     status() { return { ...status, sticks: findSticks(), enabled: store.get().usbSyncEnabled !== false }; }
   };

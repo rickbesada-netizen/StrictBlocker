@@ -17,6 +17,7 @@
     <button class="tab active" data-tab="blocking">Blocking</button>
     <button class="tab" data-tab="filter">Adult &amp; Web filter</button>
     <button class="tab" data-tab="strict">Strict Mode</button>
+    <button class="tab" data-tab="export">Export</button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
 
@@ -142,6 +143,41 @@
     </section>
 
     <!-- Settings -->
+    <section id="export" class="panel">
+      <div class="card" id="exportCard">
+        <h3>Export StrictBlocker to a USB stick</h3>
+        <p class="muted">Puts everything on the stick: the StrictBlocker installer, all your settings, and a
+          sign-in to your account. On another PC, run <b>StrictBlocker-Setup.exe</b> from the stick and it opens
+          already signed in, with your lists, Strict Mode and settings. From then on, changes on either PC sync
+          automatically through your account.</p>
+        <label class="field"><span>Your account password (to make the stick's sign-in)</span>
+          <input id="exportPassword" type="password" placeholder="••••••••" /></label>
+        <label class="row-between" style="padding:4px 0;cursor:pointer">
+          <span>Include the installer (about 100 MB, needs internet)</span><input id="exportInstaller" type="checkbox" checked />
+        </label>
+        <div class="pick-actions"><button id="exportGo" class="btn-primary">Export to USB…</button></div>
+        <p class="muted" id="exportStatus"></p>
+        <p class="muted" style="font-size:12px">The sign-in on the stick works once. The first PC that uses it signs in
+          and removes it from the stick. Export again for each new PC. Not signed in? The export still carries the
+          installer and your settings.</p>
+      </div>
+      <div class="card" id="usbCard">
+        <h3>USB stick sync</h3>
+        <p class="muted">No account or internet needed. Set a USB stick up once, then plug it into any PC with
+          StrictBlocker and that PC syncs with it automatically: block lists, allowed sites, adult filter,
+          Strict Mode (timer, password, schedule), weekly window and app allow-list. The newest change wins,
+          but a PC in Strict Mode is never weakened. Its stricter settings go onto the stick instead.</p>
+        <label class="row-between" style="padding:6px 0;cursor:pointer">
+          <span>Sync with USB sticks</span><input id="usbEnabled" type="checkbox" checked />
+        </label>
+        <div class="pick-actions">
+          <button id="usbSetup" class="btn-outline small">Set up a USB stick…</button>
+          <button id="usbSyncNow" class="btn-outline small">Sync now</button>
+        </div>
+        <p class="muted" id="usbStatus"></p>
+      </div>
+    </section>
+
     <section id="settings" class="panel">
       <h2>Settings</h2>
 
@@ -244,21 +280,6 @@
         </div>
       </div>
 
-      <div class="card" id="usbCard">
-        <h3>USB stick sync</h3>
-        <p class="muted">No account or internet needed. Set a USB stick up once, then plug it into any PC with
-          StrictBlocker and that PC syncs with it automatically: block lists, allowed sites, adult filter,
-          Strict Mode (timer, password, schedule), weekly window and app allow-list. The newest change wins,
-          but a PC in Strict Mode is never weakened. Its stricter settings go onto the stick instead.</p>
-        <label class="row-between" style="padding:6px 0;cursor:pointer">
-          <span>Sync with USB sticks</span><input id="usbEnabled" type="checkbox" checked />
-        </label>
-        <div class="pick-actions">
-          <button id="usbSetup" class="btn-outline small">Set up a USB stick…</button>
-          <button id="usbSyncNow" class="btn-outline small">Sync now</button>
-        </div>
-        <p class="muted" id="usbStatus"></p>
-      </div>
       <label class="switch-row">
         <span>Launch at startup</span>
         <input id="startupToggle" type="checkbox" />

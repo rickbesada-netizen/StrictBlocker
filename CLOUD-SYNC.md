@@ -48,6 +48,17 @@ bottom section of `desktop/supabase/schema.sql` once in Supabase → SQL Editor.
 Each device patches only the sections it changed, so phone and PC don't
 overwrite each other (unlike the older `configs` row).
 
+## Export to USB (desktop → Export tab)
+Puts the StrictBlocker installer, all settings, and a one-time sign-in to your
+account on a stick. On another PC: run `StrictBlocker-Setup.exe` from the stick,
+open StrictBlocker with the stick still in, and it signs in to the same account
+and loads everything. From then on the two PCs stay in sync through the account.
+
+- Asks for your password once, to make a SEPARATE sign-in for the stick (copying
+  this PC's own sign-in would log this PC out).
+- The stick's sign-in works once; the PC that uses it deletes it. Export again
+  for each new PC. Treat a freshly exported stick like a key until it's used.
+
 ## USB stick sync (desktop, no account needed)
 Desktop app → Account & sync → **USB stick sync** → *Set up a USB stick…* and
 pick the stick. That creates a `StrictBlocker Sync` folder on it, filled with

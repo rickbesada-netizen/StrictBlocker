@@ -138,6 +138,37 @@ async function signOut() {
 }
 
 function uid() { return session && session.user && session.user.id; }
+function email() { return session && session.user && session.user.email; }
+
+// ---- Export / import a sign-in on a USB stick ----
+// Each sign-in token only works once, so copying THIS PC's token to a stick
+// would log this PC out. Instead, check the password and create a SEPARATE
+// sign-in just for the stick, using a throwaway client so this PC's session
+// isn't touched.
+async function createStickSignIn(password) {
+  if (!session || !email()) return { error: 'Sign in first.' };
+  if (!password) return { error: 'Enter your account password.' };
+  try {
+    const { createClient } = require('@supabase/supabase-js');
+    const c = creds();
+    const tmp = createClient(c.url, c.anon, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    const { data, error } = await tmp.auth.signInWithPassword({ email: email(), password });
+    if (error) return { error: error.message === 'Invalid login credentials' ? 'Wrong password.' : error.message };
+    return { ok: true, account: { v: 1, email: email(), url: c.url, anon: c.anon, refresh_token: data.session.refresh_token, createdAt: Date.now() } };
+  } catch (e) { return { error: String(e && e.message || e) }; }
+}
+
+// Sign this PC in with a sign-in exported to a stick.
+async function signInWithStick(account) {
+  if (!account || !account.refresh_token) return { error: 'No sign-in on the stick.' };
+  if (!loadLib()) return { error: cloudErr() };
+  try {
+    const { data, error } = await supa.auth.refreshSession({ refresh_token: account.refresh_token });
+    if (error || !data || !data.session) return { error: (error && error.message) || 'The sign-in on the stick has expired or was already used.' };
+    session = data.session; persistSession(); await onSignedIn();
+    return { ok: true, email: email() };
+  } catch (e) { return { error: String(e && e.message || e) }; }
+}
 
 function status() {
   return {
@@ -289,5 +320,5 @@ async function sendCommand(type, targetDevice) {
 module.exports = {
   init, status, signIn, signUp, signOut,
   pushConfig, pullConfig, pullSettings, mergeSettings, getDeviceId: () => deviceId,
-  isSignedIn: () => !!session, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
+  isSignedIn: () => !!session, email, createStickSignIn, signInWithStick, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
 };
