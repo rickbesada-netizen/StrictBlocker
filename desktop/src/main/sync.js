@@ -26,7 +26,7 @@ let supa = null;          // Supabase client
 let libMissing = false;   // true if @supabase/supabase-js isn't installed
 let lastErr = '';         // last real error, surfaced to the UI for diagnosis
 let cfgStore = null;      // app config store
-let handlers = {};        // { onRemoteConfig(data), onCommand(cmd) }
+let handlers = {};        // { onRemoteConfig(data), onCommand(cmd), onRemoteSettings(data) }
 let session = null;       // { access_token, refresh_token, user }
 let deviceId = null;
 let channels = [];
@@ -100,6 +100,7 @@ async function onSignedIn() {
   try {
     await registerDevice();
     await pullConfig();
+    await pullSettings();
     subscribe();
   } catch (e) {}
 }
@@ -143,7 +144,8 @@ function status() {
     configured: configured(),
     signedIn: !!session,
     email: session && session.user && session.user.email || '',
-    deviceId, deviceName: deviceName()
+    deviceId, deviceName: deviceName(),
+    syncSettings: !!(cfgStore && cfgStore.get && cfgStore.get().syncSettings !== false)
   };
 }
 
@@ -208,6 +210,24 @@ function pushConfig(data) {
   }, 1200); // debounce
 }
 
+// ---- Settings + Strict Mode sync (synced_settings row, shared with the phone) ----
+async function pullSettings() {
+  if (!supa || !uid()) return;
+  try {
+    const { data } = await supa.from('synced_settings').select('data').eq('user_id', uid()).maybeSingle();
+    if (handlers.onRemoteSettings) handlers.onRemoteSettings((data && data.data) || {}, true);
+  } catch (e) {}
+}
+// Atomically merge ONLY the given sections into the row. Resolves true on success.
+async function mergeSettings(patch) {
+  if (!supa || !uid() || !patch) return false;
+  try {
+    const { error } = await supa.rpc('merge_synced_settings', { patch, device: deviceId });
+    if (error) { lastErr = 'merge_synced_settings: ' + error.message; return false; }
+    return true;
+  } catch (e) { lastErr = String(e && e.message || e); return false; }
+}
+
 // ---- Realtime ----
 function subscribe() {
   if (!supa || !uid()) return;
@@ -232,7 +252,15 @@ function subscribe() {
           if (row && row.data && handlers.onRemoteConfig) handlers.onRemoteConfig(row.data, row.updated_by);
         })
       .subscribe();
-    channels = [cmdCh, cfgCh];
+    const setCh = supa.channel('set-' + uid())
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'synced_settings', filter: 'user_id=eq.' + uid() },
+        (p) => {
+          const row = p.new;
+          if (row && row.data && handlers.onRemoteSettings) handlers.onRemoteSettings(row.data, false);
+        })
+      .subscribe();
+    channels = [cmdCh, cfgCh, setCh];
   } catch (e) {}
 }
 function unsubscribe() {
@@ -260,5 +288,6 @@ async function sendCommand(type, targetDevice) {
 
 module.exports = {
   init, status, signIn, signUp, signOut,
-  pushConfig, pullConfig, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
+  pushConfig, pullConfig, pullSettings, mergeSettings, getDeviceId: () => deviceId,
+  isSignedIn: () => !!session, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
 };

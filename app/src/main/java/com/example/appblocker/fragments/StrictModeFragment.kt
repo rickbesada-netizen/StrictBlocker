@@ -164,9 +164,14 @@ class StrictModeFragment : Fragment() {
         super.onResume()
         view?.let { renderState(it) }
         startClock()
+        // Re-render live when Strict Mode / its timer changes on another device.
+        com.example.appblocker.cloud.CloudSync.onRemoteSettingsApplied = {
+            handler.post { if (isAdded) view?.let { renderState(it) } }
+        }
     }
 
     override fun onPause() {
+        com.example.appblocker.cloud.CloudSync.onRemoteSettingsApplied = null
         super.onPause()
         clockTicker?.let { handler.removeCallbacks(it) }
     }
@@ -496,6 +501,7 @@ class StrictModeFragment : Fragment() {
         if (StrictOptionsStore.isDisableUninstall(context)) locked.add("Uninstalling")
         if (StrictOptionsStore.isBlockDeviceSettings(context)) locked.add("Device settings")
         if (StrictOptionsStore.isBlockReinstalledApps(context)) locked.add("Reinstall bypass")
+        if (StrictOptionsStore.isLockUpdates(context)) locked.add("App updates")
         locked.add("Pausing blocking")
 
         view.findViewById<TextView>(R.id.lockedItemsText).text =

@@ -218,6 +218,13 @@ function buildRangeCard(ranges, idx, onChange){
     days.appendChild(el);
   });
   c.appendChild(days);
+  // Quick "every day" / "no days" for the day picker.
+  const dayActs=document.createElement('div'); dayActs.className='pick-actions';
+  const allD=document.createElement('button'); allD.className='btn-outline small'; allD.textContent='Every day';
+  allD.onclick=()=>{ r.days=[0,1,2,3,4,5,6]; onChange(); };
+  const noD=document.createElement('button'); noD.className='btn-outline small'; noD.textContent='Clear days';
+  noD.onclick=()=>{ r.days=[]; onChange(); };
+  dayActs.appendChild(allD); dayActs.appendChild(noD); c.appendChild(dayActs);
   const times=document.createElement('div'); times.className='times';
   const from=document.createElement('input'); from.type='time'; from.value=r.start; from.onchange=()=>{r.start=from.value;};
   const to=document.createElement('input'); to.type='time'; to.value=r.end; to.onchange=()=>{r.end=to.value;};
@@ -387,9 +394,26 @@ function renderPickerList(){
     box.appendChild(row);
   });
 }
-function updatePickerCount(){ $('appPickerCount').textContent=picker.selected.size+' selected'; }
+function updatePickerCount(){
+  $('appPickerCount').textContent=picker.selected.size+' selected';
+  // With a search typed, the buttons act on the matching apps only.
+  const q=$('appPickerSearch').value.trim();
+  $('appPickerAll').textContent=q?'Select all shown':'Select all';
+  $('appPickerNone').textContent=q?'Deselect shown':'Deselect all';
+}
+function pickerShown(){
+  const q=$('appPickerSearch').value.trim().toLowerCase();
+  return picker.apps.filter(a=>!q || a.name.toLowerCase().includes(q) || a.exe.toLowerCase().includes(q));
+}
+$('appPickerAll').onclick=()=>{ pickerShown().forEach(a=>picker.selected.add(a.exe.toLowerCase())); renderPickerList(); updatePickerCount(); };
+$('appPickerNone').onclick=()=>{
+  const q=$('appPickerSearch').value.trim();
+  if(!q){ picker.selected.clear(); picker.manual=[]; }   // also clears typed-in names
+  else pickerShown().forEach(a=>picker.selected.delete(a.exe.toLowerCase()));
+  renderPickerList(); updatePickerCount();
+};
 
-$('appPickerSearch').oninput=renderPickerList;
+$('appPickerSearch').oninput=()=>{ renderPickerList(); updatePickerCount(); };
 $('appPickerClose').onclick=()=>$('appPicker').classList.add('hidden');
 $('appPicker').onclick=(e)=>{ if(e.target===$('appPicker')) $('appPicker').classList.add('hidden'); };
 $('appPickerSave').onclick=()=>{
@@ -968,6 +992,25 @@ if($('adminTeardownBtn')) $('adminTeardownBtn').onclick=async()=>{
 };
 renderAdminLockdown();
 
+// ---- USB stick sync ----
+async function renderUsb(st){
+  if(!$('usbCard') || !api.usbStatus) return;
+  try{ st=st||await api.usbStatus(); }catch{ return; }
+  if(!st) return;
+  $('usbEnabled').checked=st.enabled;
+  let msg;
+  if(st.error) msg='⚠️ '+st.error;
+  else if(st.sticks && st.sticks.length) msg='🟢 Stick plugged in'+(st.lastSync?' · synced '+new Date(st.lastSync).toLocaleTimeString():'');
+  else msg='No sync stick plugged in.'+(st.lastSync?' Last synced '+new Date(st.lastSync).toLocaleString()+'.':'');
+  $('usbStatus').textContent=msg;
+}
+if($('usbCard')){
+  $('usbSetup').onclick=async()=>{ renderUsb(await api.usbSetup()); refresh(); };
+  $('usbSyncNow').onclick=async()=>{ renderUsb(await api.usbSyncNow()); refresh(); };
+  $('usbEnabled').onchange=async()=>renderUsb(await api.usbEnabled($('usbEnabled').checked));
+  renderUsb(); setInterval(()=>renderUsb(),5000);
+}
+
 // ---- Account & sync (Supabase) ----
 const PLAT_ICON={ windows:'🪟', macos:'🍎', android:'📱', ios:'📱', linux:'🐧' };
 async function renderCloud(){
@@ -979,6 +1022,9 @@ async function renderCloud(){
   inn.style.display    = (st.configured && st.signedIn) ? '' : 'none';
   if(st.signedIn){
     $('cloudWho').textContent = st.email || '(account)';
+    const ss=$('cloudSyncSettings');
+    if(ss){ ss.checked = st.syncSettings !== false;
+      ss.onchange=async()=>{ ss.disabled=true; try{ await api.cloudSyncSettings(ss.checked); await refresh(); } finally { ss.disabled=false; } }; }
     let devs=[]; try{ devs=await api.cloudDevices(); }catch{}
     const box=$('cloudDevices');
     const others = devs.filter(d=>!d.isThis).length;

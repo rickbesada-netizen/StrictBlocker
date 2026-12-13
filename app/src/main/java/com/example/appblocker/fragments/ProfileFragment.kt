@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -227,9 +228,9 @@ class ProfileFragment : Fragment() {
             when {
                 r == null -> if (manual) status.text = "Couldn't check for updates (no internet?)."
                 r.available -> {
-                    val locked = StrictModeStore.isActive(requireContext())
+                    val locked = com.example.appblocker.StrictOptionsStore.updatesLockedNow(requireContext())
                     status.text = if (locked)
-                        "🔔 Update available — turn off Strict Mode to install it."
+                        "🔔 Update available — updates are locked until Strict Mode ends."
                     else "🔔 Update available. Tap Update now."
                     btn.text = "Update now"
                     btn.setOnClickListener { downloadAndInstall(view) }
@@ -248,8 +249,8 @@ class ProfileFragment : Fragment() {
         val status = view.findViewById<TextView>(R.id.updateStatus)
         // Updates are locked while Strict Mode is on - you must turn Strict Mode
         // off to update. This stops a weaker build being swapped in mid-lock.
-        if (StrictModeStore.isActive(context)) {
-            status.text = "Updates are locked while Strict Mode is on. Turn Strict Mode off to update."
+        if (com.example.appblocker.StrictOptionsStore.updatesLockedNow(context)) {
+            status.text = "Updates are locked until Strict Mode ends (Advanced options → Lock StrictBlocker updates)."
             return
         }
         // Android needs "install unknown apps" allowed for StrictBlocker first.
@@ -323,6 +324,13 @@ class ProfileFragment : Fragment() {
         val divider = view.findViewById<View>(R.id.devicesDivider)
         val header = view.findViewById<TextView>(R.id.devicesHeader)
         val container = view.findViewById<LinearLayout>(R.id.devicesContainer)
+
+        val syncRow = view.findViewById<View>(R.id.syncSettingsRow)
+        val syncSwitch = view.findViewById<SwitchCompat>(R.id.syncSettingsSwitch)
+        syncSwitch.setOnCheckedChangeListener(null)
+        syncSwitch.isChecked = CloudSync.settingsSyncEnabled
+        syncSwitch.setOnCheckedChangeListener { _, on -> CloudSync.settingsSyncEnabled = on }
+        syncRow.visibility = if (CloudSync.isSignedIn) View.VISIBLE else View.GONE
 
         if (CloudSync.isSignedIn) {
             status.text = "Signed in"

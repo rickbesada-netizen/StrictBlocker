@@ -11,6 +11,7 @@ import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.Realtime
@@ -18,13 +19,17 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -35,6 +40,12 @@ import kotlinx.serialization.json.put
  *
  * Block lists are the single source of truth (BlockListStore's JSON blob); we
  * push that blob up on every local change and apply it down on remote changes.
+ *
+ * Settings + Strict Mode sync (toggle: "Sync settings & Strict Mode", on by
+ * default): Strict Mode on/off, its timer / PIN / cooldown / schedule, the
+ * weekly unlock window, the adult filter and the phone's other settings live in
+ * the `synced_settings` row, shared with the desktop app. See SettingsSync for
+ * the "never weaken a locked device" rules.
  */
 object CloudSync {
     // Same project as desktop. Public client values (safe to embed).
@@ -52,6 +63,29 @@ object CloudSync {
     private var deviceId: String? = null
     @Volatile private var applyingRemote = false
 
+    // ---- settings sync state ----
+    private const val KEY_SYNC_SETTINGS = "sync_settings"
+    private val lastSent = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+    // `_at` of the newest version of each section we've already handled, so an
+    // update to ONE section doesn't make us re-apply stale copies of the others.
+    private val lastSeenAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var settingsPushJob: Job? = null
+    // Held strongly: SharedPreferences only keeps a weak reference to listeners.
+    private val settingsListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> scheduleSettingsPush() }
+
+    /** Called (on a background thread) after remote settings changed this device. */
+    @Volatile var onRemoteSettingsApplied: (() -> Unit)? = null
+
+    /** "Sync settings & Strict Mode" switch (Profile -> Account & sync). Default on. */
+    var settingsSyncEnabled: Boolean
+        get() = ::prefs.isInitialized && prefs.getBoolean(KEY_SYNC_SETTINGS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SYNC_SETTINGS, value).apply()
+            lastSent.clear(); lastSeenAt.clear()
+            if (value && isSignedIn) scope.launch { pullSettings(); pushSettings() }
+        }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences("appblocker_cloud", Context.MODE_PRIVATE)
@@ -61,6 +95,8 @@ object CloudSync {
             install(Postgrest)
             install(Realtime)
         }
+        appContext.getSharedPreferences("app_blocker_prefs", Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(settingsListener)
         scope.launch { if (isSignedIn) onSignedIn() }
     }
 
@@ -79,12 +115,13 @@ object CloudSync {
         if (isSignedIn) onSignedIn()
     }
 
-    suspend fun signOut(): Result<Unit> = runCatching { client.auth.signOut() }
+    suspend fun signOut(): Result<Unit> = runCatching { client.auth.signOut(); lastSent.clear(); lastSeenAt.clear() }
 
     private suspend fun onSignedIn() {
         registerDevice()
         pullConfig()
         pushLists()        // make sure the cloud has this device's current lists
+        if (settingsSyncEnabled) { pullSettings(); pushSettings() }
         subscribe()
     }
 
@@ -194,6 +231,22 @@ object CloudSync {
                 }
             }
         }
+        // Remote settings / Strict Mode changes from another device (phone or PC).
+        scope.launch {
+            val ch = client.channel("set-$user")
+            val flow = ch.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "synced_settings"; filter("user_id", FilterOperator.EQ, user)
+            }
+            ch.subscribe()
+            flow.collect { action ->
+                val record = when (action) {
+                    is PostgresAction.Insert -> action.record
+                    is PostgresAction.Update -> action.record
+                    else -> null
+                } ?: return@collect
+                (record["data"] as? JsonObject)?.let { applySettings(it) }
+            }
+        }
         // Remote config changes (block lists edited on another device).
         scope.launch {
             val ch = client.channel("cfg-$user")
@@ -210,6 +263,81 @@ object CloudSync {
                 runCatching { json.decodeFromString<ConfigRow>(record.toString()) }.getOrNull()?.let { applyRemote(it) }
             }
         }
+    }
+
+    // ---- Settings + Strict Mode ----
+
+    private fun scheduleSettingsPush() {
+        if (!isSignedIn || !settingsSyncEnabled) return
+        settingsPushJob?.cancel()
+        settingsPushJob = scope.launch { delay(1500); pushSettings() }  // debounce bursts of pref writes
+    }
+
+    /** Push every section that changed since we last sent/applied it. */
+    private suspend fun pushSettings(pushBack: Set<String> = emptySet()) {
+        if (!isSignedIn || !settingsSyncEnabled) return
+        val now = System.currentTimeMillis()
+        val sent = mutableMapOf<String, JsonObject>()
+        val patch = buildJsonObject {
+            for (sec in SettingsSync.SECTIONS) {
+                val snap = SettingsSync.snapshot(appContext, sec)
+                if (lastSent[sec] == snap && sec !in pushBack) continue
+                sent[sec] = snap
+                put(sec, JsonObject(snap + mapOf(
+                    "_at" to JsonPrimitive(now),
+                    "_by" to JsonPrimitive(deviceId ?: ""),
+                    "_pushback" to JsonPrimitive(sec in pushBack)
+                )))
+            }
+        }
+        if (patch.isEmpty()) return
+        runCatching {
+            client.postgrest.rpc("merge_synced_settings", buildJsonObject {
+                put("patch", patch)
+                put("device", deviceId)
+            })
+        }.onSuccess {
+            lastSent.putAll(sent)
+            sent.keys.forEach { lastSeenAt[it] = now }
+        }
+    }
+
+    private suspend fun pullSettings() {
+        val user = uid ?: return
+        val row = runCatching {
+            client.from("synced_settings").select { filter { eq("user_id", user) } }.decodeSingleOrNull<SettingsRow>()
+        }.getOrNull() ?: return
+        (row.data as? JsonObject)?.let { applySettings(it) }
+    }
+
+    private suspend fun applySettings(data: JsonObject) {
+        if (!settingsSyncEnabled) return
+        val pushBack = mutableSetOf<String>()
+        var changed = false
+        synchronized(this) {
+            for (sec in SettingsSync.SECTIONS) {
+                val r = data[sec] as? JsonObject ?: continue
+                val content = SettingsSync.strip(r)
+                val at = (r["_at"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+                if (at != 0L && at <= (lastSeenAt[sec] ?: 0L)) continue   // already handled
+                lastSeenAt[sec] = at
+                if ((r["_by"] as? JsonPrimitive)?.contentOrNull == deviceId) {
+                    lastSent.putIfAbsent(sec, content)   // our own write echoed back
+                    continue
+                }
+                val outcome = runCatching { SettingsSync.apply(appContext, sec, content) }
+                    .getOrDefault(SettingsSync.Outcome.UNCHANGED)
+                val isPushBack = (r["_pushback"] as? JsonPrimitive)?.booleanOrNull == true
+                if (outcome == SettingsSync.Outcome.REFUSED && !isPushBack) {
+                    pushBack += sec   // this device is stricter: send its state back
+                } else {
+                    lastSent[sec] = SettingsSync.snapshot(appContext, sec)
+                }
+                if (outcome == SettingsSync.Outcome.APPLIED) changed = true
+            }
+        }
+        if (changed) runCatching { onRemoteSettingsApplied?.invoke() }
+        if (pushBack.isNotEmpty()) pushSettings(pushBack)
     }
 
     suspend fun listDevices(): List<DeviceRow> = runCatching {

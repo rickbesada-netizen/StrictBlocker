@@ -17,6 +17,8 @@ const browserwatch = require('./browserwatch');
 const policy = require('./policy');
 const bitlocker = require('./bitlocker');
 const sync = require('./sync');
+const settingsSync = require('./settingsSync');
+const usbSyncMod = require('./usbSync');
 
 // Only ever run ONE instance. A second launch just focuses the first window,
 // instead of a second copy fighting over the hosts file (causes EBUSY).
@@ -107,6 +109,34 @@ function applyRemoteConfig(data) {
   applyingRemote = false;
   lastPushedJson = JSON.stringify(syncableConfig(store.get()));
   if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+}
+
+let usbSync = null;
+
+// ---- Settings + Strict Mode sync (shared with the phone) ----
+const settingsTracker = settingsSync.createTracker();
+let settingsPushing = false;
+
+async function pushSettings(pushBack = []) {
+  if (settingsPushing || !sync.isSignedIn() || store.get().syncSettings === false) return;
+  const built = settingsTracker.buildPatch(store.get(), sync.getDeviceId(), pushBack);
+  if (!built) return;
+  settingsPushing = true;
+  try { if (await sync.mergeSettings(built.patch)) built.commit(); }
+  finally { settingsPushing = false; }
+}
+
+function applyRemoteSettings(data) {
+  if (!data || store.get().syncSettings === false) return;
+  const s = store.get();
+  const { changed, pushBack } = settingsTracker.applyRemote(s, data, sync.getDeviceId());
+  if (changed) {
+    store.set(s);
+    try { engine.tick(); } catch (e) {}
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+  }
+  // Sections this PC refused (it's stricter) or that the cloud doesn't have yet.
+  pushSettings(pushBack);
 }
 
 // A command from another device (e.g. your phone telling this laptop to lock).
@@ -227,14 +257,27 @@ if (gotLock) app.whenReady().then(() => {
   ensureExtension();
 
   // Optional cloud sync (no-op unless a Supabase project is configured).
-  try { sync.init(store, { onRemoteConfig: applyRemoteConfig, onCommand: handleCommand }, app.getPath('userData')); } catch (e) {}
+  try { sync.init(store, { onRemoteConfig: applyRemoteConfig, onCommand: handleCommand, onRemoteSettings: applyRemoteSettings }, app.getPath('userData')); } catch (e) {}
   setInterval(() => {
     try {
       if (!sync.configured() || applyingRemote) return;
       const j = JSON.stringify(syncableConfig(store.get()));
       if (j !== lastPushedJson) { lastPushedJson = j; sync.pushConfig(JSON.parse(j)); }
     } catch (e) {}
+    pushSettings().catch(() => {});   // Strict Mode / settings changed locally?
   }, 5000);
+  // USB-stick sync: plug a set-up stick in and this PC syncs with it.
+  usbSync = usbSyncMod.create({
+    store,
+    deviceName: require('os').hostname(),
+    listsSnapshot: syncableConfig,
+    applyLists: (data) => { if (anyLockOn()) return false; applyRemoteConfig(data); return true; },
+    onChanged: () => {
+      try { engine.tick(); } catch (e) {}
+      if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    }
+  });
+  setInterval(() => { try { usbSync.tick(); } catch (e) {} }, 4000);
   setInterval(() => {
     ensureExtension(); // re-assert the force-install policy every 10s
     // Remember the first time the extension connects (unlocks hard enforcement).
@@ -566,11 +609,28 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('cloud:status', () => sync.status());
   ipcMain.handle('cloud:signin', (_e, { email, password }) => sync.signIn(email, password));
   ipcMain.handle('cloud:signup', (_e, { email, password }) => sync.signUp(email, password));
-  ipcMain.handle('cloud:signout', () => sync.signOut());
+  ipcMain.handle('cloud:signout', () => { settingsTracker.reset(); return sync.signOut(); });
   ipcMain.handle('cloud:devices', () => sync.listDevices());
   ipcMain.handle('cloud:send', (_e, { type, target }) => sync.sendCommand(type, target));
   ipcMain.handle('cloud:removeDevice', (_e, id) => sync.removeDevice(id));
   ipcMain.handle('cloud:removeOthers', () => sync.removeOtherDevices());
+  ipcMain.handle('usb:status', () => usbSync ? usbSync.status() : null);
+  ipcMain.handle('usb:setup', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Pick your USB stick', buttonLabel: 'Use this drive', properties: ['openDirectory']
+    });
+    if (r.canceled || !r.filePaths.length) return usbSync.status();
+    try { usbSync.setup(r.filePaths[0]); } catch (e) { return { ...usbSync.status(), error: String(e.message || e) }; }
+    return usbSync.status();
+  });
+  ipcMain.handle('usb:syncNow', () => { try { usbSync.syncNow(); } catch (e) {} return usbSync.status(); });
+  ipcMain.handle('usb:enabled', (_e, on) => { const s = store.get(); s.usbSyncEnabled = !!on; store.set(s); return usbSync.status(); });
+  ipcMain.handle('cloud:syncSettings', async (_e, on) => {
+    const s = store.get(); s.syncSettings = !!on; store.set(s);
+    settingsTracker.reset();
+    if (on) { await sync.pullSettings(); await pushSettings(); }
+    return sync.status();
+  });
   ipcMain.handle('cloud:setkeys', (_e, { url, anonKey }) => {
     const s = store.get(); s.cloudUrl = (url || '').trim(); s.cloudAnonKey = (anonKey || '').trim(); store.set(s);
     return { ok: true, restart: true };
