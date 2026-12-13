@@ -147,18 +147,21 @@
       <div class="card" id="exportCard">
         <h3>Export StrictBlocker to a USB stick</h3>
         <p class="muted">Puts everything on the stick: the StrictBlocker installer, all your settings, and a
-          sign-in to your account. On another PC, run <b>StrictBlocker-Setup.exe</b> from the stick and it opens
-          already signed in, with your lists, Strict Mode and settings. From then on, changes on either PC sync
+          sign-in to your account. On another PC, run <b>StrictBlocker-Setup.exe</b> from the stick, open StrictBlocker,
+          and click <b>Set it up</b>: it signs in, loads your lists, Strict Mode and settings, and locks down admin. From then on, changes on either PC sync
           automatically through your account.</p>
         <label class="field"><span>Your account password (to make the stick's sign-in)</span>
           <input id="exportPassword" type="password" placeholder="••••••••" /></label>
         <label class="row-between" style="padding:4px 0;cursor:pointer">
           <span>Include the installer (about 100 MB, needs internet)</span><input id="exportInstaller" type="checkbox" checked />
         </label>
+        <label class="row-between" style="padding:4px 0;cursor:pointer">
+          <span>Lock down admin on the new PC too (same admin password as this PC)</span><input id="exportLockdown" type="checkbox" checked />
+        </label>
         <div class="pick-actions"><button id="exportGo" class="btn-primary">Export to USB…</button></div>
         <p class="muted" id="exportStatus"></p>
-        <p class="muted" style="font-size:12px">The sign-in on the stick works once. The first PC that uses it signs in
-          and removes it from the stick. Export again for each new PC. Not signed in? The export still carries the
+        <p class="muted" style="font-size:12px">The sign-in and admin password on the stick work once. The first PC that uses them
+          removes them from the stick. Export again for each new PC. Not signed in? The export still carries the
           installer and your settings.</p>
       </div>
       <div class="card" id="usbCard">

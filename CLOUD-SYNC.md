@@ -56,7 +56,12 @@ and loads everything. From then on the two PCs stay in sync through the account.
 
 - Asks for your password once, to make a SEPARATE sign-in for the stick (copying
   this PC's own sign-in would log this PC out).
-- The stick's sign-in works once; the PC that uses it deletes it. Export again
+- On the new PC, StrictBlocker asks once ("Set it up" / "Not now"), then signs
+  in, loads everything, and runs **admin lockdown**: the Windows account becomes
+  Standard and a sealed admin account is created with the SAME admin password
+  as the exporting PC (or a new one, shown once, if that PC had no lockdown).
+  It asks first because lockdown changes the Windows account.
+- The stick's sign-in and admin password work once; the PC that uses them deletes them. Export again
   for each new PC. Treat a freshly exported stick like a key until it's used.
 
 ## USB stick sync (desktop, no account needed)

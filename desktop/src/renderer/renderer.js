@@ -998,11 +998,11 @@ if($('exportCard')){
     const st=$('exportStatus'), btn=$('exportGo');
     btn.disabled=true; st.textContent='Exporting… (downloading the installer can take a minute)';
     try{
-      const r=await api.usbExport({ password:$('exportPassword').value, includeInstaller:$('exportInstaller').checked });
+      const r=await api.usbExport({ password:$('exportPassword').value, includeInstaller:$('exportInstaller').checked, lockdown:$('exportLockdown').checked });
       if(!r || r.canceled){ st.textContent=''; return; }
       if(r.error){ st.textContent='⚠️ '+r.error; return; }
       $('exportPassword').value='';
-      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null].filter(Boolean).join(', ')+'.'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
+      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null, r.lockdown?(r.adminPwIncluded?'admin lockdown (same password)':'admin lockdown (new PC gets its own password)'):null].filter(Boolean).join(', ')+'.'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
       renderUsb();
     } finally { btn.disabled=false; }
   };

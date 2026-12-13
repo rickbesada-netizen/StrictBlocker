@@ -112,6 +112,7 @@ function applyRemoteConfig(data) {
 }
 
 let usbSync = null;
+let exportAdminPw = () => '';   // set once the admin helpers are defined
 
 // ---- Settings + Strict Mode sync (shared with the phone) ----
 const settingsTracker = settingsSync.createTracker();
@@ -285,29 +286,6 @@ if (gotLock) app.whenReady().then(() => {
     }
   });
   setInterval(() => { try { usbSync.tick(); } catch (e) {} }, 4000);
-  // A stick exported from a signed-in PC carries a one-time sign-in: use it if
-  // this PC isn't signed in yet, then remove it from the stick.
-  let stickSignInBusy = false;
-  const triedStickSignIns = new Set();
-  setInterval(async () => {
-    if (stickSignInBusy || sync.isSignedIn() || !sync.configured()) return;
-    for (const dir of usbSync.sticks()) {
-      const f = path.join(dir, 'account.json');
-      let acc; try { acc = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { continue; }
-      if (!acc || triedStickSignIns.has(acc.refresh_token)) continue;
-      triedStickSignIns.add(acc.refresh_token);
-      stickSignInBusy = true;
-      try {
-        const r = await sync.signInWithStick(acc);
-        if (r.ok) {
-          try { fs.unlinkSync(f); } catch (e) {}
-          if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
-        }
-        // On failure (e.g. no internet) leave it on the stick to try again later.
-      } finally { stickSignInBusy = false; }
-      break;
-    }
-  }, 4000);
   setInterval(() => {
     ensureExtension(); // re-assert the force-install policy every 10s
     // Remember the first time the extension connects (unlocks hard enforcement).
@@ -645,7 +623,7 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('cloud:removeDevice', (_e, id) => sync.removeDevice(id));
   ipcMain.handle('cloud:removeOthers', () => sync.removeOtherDevices());
   // Export StrictBlocker (installer + settings + a one-time sign-in) to a stick.
-  ipcMain.handle('usb:export', async (_e, { password, includeInstaller } = {}) => {
+  ipcMain.handle('usb:export', async (_e, { password, includeInstaller, lockdown } = {}) => {
     let account = null;
     if (sync.isSignedIn()) {             // check the password BEFORE picking a drive
       const c = await sync.createStickSignIn(password);
@@ -657,7 +635,18 @@ if (gotLock) app.whenReady().then(() => {
     const root = r.filePaths[0];
     try {
       const dir = usbSync.setup(root);
-      if (account) fs.writeFileSync(path.join(dir, 'account.json'), JSON.stringify(account));
+      // One-time setup for the next PC: sign-in + "lock down admin like this PC".
+      // Reuses THIS PC's sealed admin password (the one you already saved), so
+      // every PC has the same admin password. Deleted from the stick once used.
+      const s0 = store.get();
+      const adminPw = (lockdown !== false && s0.adminLockdownDone) ? exportAdminPw() : '';
+      fs.writeFileSync(path.join(dir, 'setup.json'), JSON.stringify({
+        v: 1, from: os.hostname(), createdAt: Date.now(),
+        account: account || null,
+        lockdown: lockdown !== false,
+        adminAccount: s0.adminAccount || 'AppBlockerAdmin',
+        adminPassword: adminPw
+      }));
       fs.writeFileSync(path.join(root, 'START HERE - StrictBlocker.txt'),
         'To set StrictBlocker up on another PC:\r\n' +
         '1. Plug this stick into the PC.\r\n' +
@@ -677,7 +666,8 @@ if (gotLock) app.whenReady().then(() => {
         installer = true;
       } catch (e) { installerError = String(e.message || e); }
     }
-    return { ok: true, root, installer, installerError, signedIn: !!account, email: account && account.email };
+    return { ok: true, root, installer, installerError, signedIn: !!account, email: account && account.email,
+      lockdown: lockdown !== false, adminPwIncluded: !!(lockdown !== false && store.get().adminLockdownDone) };
   });
   ipcMain.handle('usb:status', () => usbSync ? usbSync.status() : null);
   ipcMain.handle('usb:setup', async () => {
@@ -807,6 +797,89 @@ if (gotLock) app.whenReady().then(() => {
       });
     } catch (e) { res(''); }
   });
+
+  exportAdminPw = () => readAppPw(store.get());
+
+  // ----- New PC set up from an exported USB stick -----
+  // When a stick with setup.json is plugged in and this PC isn't set up yet,
+  // ask ONCE ("Set it up" / "Not now") and then do everything: accept the
+  // setup disclosure, sign in to the account, and lock down Windows admin with
+  // the same admin password as the exporting PC. Asking first matters: admin
+  // lockdown turns this Windows account into a Standard user.
+  const askedSticks = new Set();
+  let stickSetupBusy = false;
+  const helperAlive = () => { const hb = readAdminJson('helper-alive.json'); return !!(hb && hb.t && Date.now() - hb.t < 15000); };
+  const waitFor = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise(r => setTimeout(r, 1000)); } return !!fn(); };
+
+  async function runStickSetup(dir, setup) {
+    const f = path.join(dir, 'setup.json');
+    const st = store.get();
+    const needSignIn = !!(setup.account && !sync.isSignedIn() && sync.configured());
+    const needLockdown = !!(process.platform === 'win32' && setup.lockdown && !st.adminLockdownDone);
+    if (!needSignIn && !needLockdown) return;
+    const key = setup.createdAt + ':' + (setup.account ? setup.account.email : '');
+    if (askedSticks.has(key)) return;
+    askedSticks.add(key);
+
+    const lines = [];
+    if (needSignIn) lines.push('• Sign in to ' + setup.account.email + ' and keep this PC in sync with it');
+    lines.push('• Load the block lists, Strict Mode and settings from the stick');
+    if (needLockdown) lines.push('• Lock down admin: this Windows account (' + currentUser() + ') becomes a Standard user, and a sealed "' +
+      (setup.adminAccount || 'AppBlockerAdmin') + '" admin account is created' +
+      (setup.adminPassword ? ' with the same admin password as ' + (setup.from || 'your other PC') : '') + '.');
+    if (win && !win.isDestroyed()) showWindow();
+    const r = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['Set it up', 'Not now'], defaultId: 0, cancelId: 1,
+      title: 'Set up StrictBlocker from USB',
+      message: 'Set this PC up like ' + (setup.from || 'your other PC') + '?',
+      detail: lines.join('\n') + '\n\nBy continuing you accept StrictBlocker\'s setup disclosure.'
+    });
+    if (r.response !== 0) return;
+
+    { const s = store.get(); s.consentAccepted = true; store.set(s); }
+    const done = [];
+    if (needSignIn) {
+      const sr = await sync.signInWithStick(setup.account);
+      done.push(sr.ok ? '✓ Signed in to ' + sr.email : '✗ Sign-in failed: ' + sr.error + ' (sign in from Settings → Account & sync)');
+    }
+    if (needLockdown) {
+      let pw = setup.adminPassword || '';
+      let generated = false;
+      if (!pw) { pw = require('crypto').randomBytes(15).toString('base64').replace(/[+/=]/g, 'x'); generated = true; }
+      if (!(await waitFor(helperAlive, 60000))) {
+        done.push('✗ Admin lockdown: the protection service isn\'t running yet. Do it later from Settings → Admin lockdown.');
+      } else {
+        const id = 'ld-' + Date.now();
+        const cmd = [{ id, type: 'lockdown', account: setup.adminAccount || 'AppBlockerAdmin', demoteUser: currentUser(), demoteSid: await currentUserSid(), password: pw }];
+        fs.writeFileSync(adminFile('admin-queue.json'), JSON.stringify(cmd));
+        { const s = store.get(); s.adminAccount = setup.adminAccount || 'AppBlockerAdmin'; sealPwForApp(s, pw); store.set(s); }
+        const ok = await waitFor(() => { const res = readAdminJson('admin-result.json'); return res && res.id === id; }, 45000);
+        const res = readAdminJson('admin-result.json');
+        if (ok && res && res.ok) {
+          const s = store.get(); s.adminLockdownDone = true; s.adminRestored = false; store.set(s);
+          done.push('✓ Admin locked down. ' + (generated
+            ? 'New admin password: ' + pw + '  (write it down; it is also under Settings → Admin lockdown → Show, while Strict Mode is off)'
+            : 'The admin password is the same as on ' + (setup.from || 'your other PC') + '.') + ' Sign out and back in once to finish.');
+        } else {
+          done.push('✗ Admin lockdown didn\'t finish' + (res && res.error ? ': ' + res.error : '') + '. Try again from Settings → Admin lockdown.');
+        }
+      }
+    }
+    // The secrets on the stick are single-use: remove them now.
+    try { fs.unlinkSync(f); } catch (e) {}
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    await dialog.showMessageBox(win, { type: 'info', title: 'StrictBlocker', message: 'This PC is set up', detail: done.join('\n\n') || 'Settings loaded from the stick.' });
+  }
+
+  setInterval(async () => {
+    if (stickSetupBusy || !usbSync) return;
+    for (const dir of usbSync.sticks()) {
+      let setup; try { setup = JSON.parse(fs.readFileSync(path.join(dir, 'setup.json'), 'utf8')); } catch (e) { continue; }
+      stickSetupBusy = true;
+      try { await runStickSetup(dir, setup); } catch (e) {} finally { stickSetupBusy = false; }
+      break;
+    }
+  }, 4000);
 
   // Everything the setup/recovery UI needs in one call.
   ipcMain.handle('admin:info', () => {
