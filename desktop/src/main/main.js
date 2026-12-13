@@ -623,7 +623,9 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('cloud:removeDevice', (_e, id) => sync.removeDevice(id));
   ipcMain.handle('cloud:removeOthers', () => sync.removeOtherDevices());
   // Export StrictBlocker (installer + settings + a one-time sign-in) to a stick.
-  ipcMain.handle('usb:export', async (_e, { password, includeInstaller, lockdown } = {}) => {
+  ipcMain.handle('usb:export', async (e, { password, includeInstaller, lockdown } = {}) => {
+    const progress = (msg) => { try { e.sender.send('usb:exportProgress', msg); } catch (err) {} };
+    progress('Checking your password…');
     let account = null;
     if (sync.isSignedIn()) {             // check the password BEFORE picking a drive
       const c = await sync.createStickSignIn(password);
@@ -664,11 +666,25 @@ if (gotLock) app.whenReady().then(() => {
         // copy to the stick. Writing a download straight to a slow stick left
         // half-finished "StrictBlocker-Setup.exe.part" files behind.
         const local = path.join(os.tmpdir(), 'StrictBlocker-Export-Setup.exe');
+        progress('Downloading the installer…');
         const expected = await downloadTo(UPDATE_BASE + '/' + exe, local);
         const got = fs.statSync(local).size;
         if (expected && got !== expected) throw new Error('download incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and export again.');
         const part = path.join(root, 'StrictBlocker-Setup.exe.part');
-        fs.copyFileSync(local, part);
+        // Stream the copy (never copyFileSync: an 80 MB copy to a slow stick froze
+        // the whole app as "Not Responding") and report progress as it goes.
+        await new Promise((resolve, reject) => {
+          const total = got; let done = 0, lastPct = -1;
+          const rd = fs.createReadStream(local), wr = fs.createWriteStream(part);
+          rd.on('data', (chunk) => {
+            done += chunk.length;
+            const pct = Math.floor(done * 100 / total);
+            if (pct !== lastPct) { lastPct = pct; progress('Copying the installer to the stick… ' + pct + '%'); }
+          });
+          rd.on('error', reject); wr.on('error', reject); wr.on('finish', resolve);
+          rd.pipe(wr);
+        });
+        progress('Finishing…');
         if (fs.statSync(part).size !== got) throw new Error('copying to the stick failed. Is it full or was it unplugged?');
         fs.renameSync(part, path.join(root, 'StrictBlocker-Setup.exe'));
         try { fs.unlinkSync(local); } catch (e) {}
