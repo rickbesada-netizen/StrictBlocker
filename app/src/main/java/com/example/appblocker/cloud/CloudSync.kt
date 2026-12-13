@@ -196,11 +196,23 @@ object CloudSync {
 
     private fun applyRemote(row: ConfigRow) {
         if (row.updated_by != null && row.updated_by == deviceId) return  // our own write echoed back
-        if (StrictModeStore.isActive(appContext)) return                 // never weaken a locked device
         val data = row.data as? JsonObject ?: return
         // Only sync between devices running THIS app (ignore other-shaped configs).
         if ((data["source"] as? JsonPrimitive)?.content != "android") return
         val lists = data["lists"] as? JsonArray ?: return
+        if (StrictModeStore.isActive(appContext)) {
+            // Locked: still take changes that only ADD blocking (a new list, more
+            // apps/sites), never ones that weaken. If we kept anything stricter
+            // than the cloud copy, the save below pushes it back up.
+            val remote = runCatching {
+                val arr = org.json.JSONArray(lists.toString())
+                (0 until arr.length()).map { com.example.appblocker.BlockList.fromJson(arr.getJSONObject(it)) }
+            }.getOrNull() ?: return
+            val local = BlockListStore.getAll(appContext)
+            val merged = com.example.appblocker.BlockListRules.mergeStricter(local, remote)
+            if (merged != local) BlockListStore.saveMerged(appContext, merged)
+            return
+        }
         applyingRemote = true
         runCatching { BlockListStore.applyRemoteJson(appContext, lists.toString()) }
         applyingRemote = false

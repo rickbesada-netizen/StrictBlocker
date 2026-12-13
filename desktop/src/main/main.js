@@ -89,9 +89,43 @@ function applyRemoteConfig(data) {
   // Only apply block lists written by another DESKTOP (ignore the phone's
   // different list shape so it can't mangle desktop lists).
   if (data.source && data.source !== 'desktop') return;
-  // Safety: never let a remote edit weaken a device that is currently locked.
-  if (anyLockOn()) return;
   const s = store.get();
+  // Locked: still take changes that only ADD blocking (new lists, more sites or
+  // apps, filter switched on); never anything that weakens this PC. Anything we
+  // kept that's stricter than the cloud copy gets pushed back up by the sync loop.
+  if (anyLockOn()) {
+    const byIdL = new Map((s.lists || []).map(l => [l.id, l]));
+    const remoteIds = new Set((data.lists || []).map(l => l.id));
+    const merged = (s.lists || []).map(l => {
+      const rl = (data.lists || []).find(x => x.id === l.id);
+      if (!rl) return l;                                   // deleted remotely: keep
+      const cand = Object.assign({}, l, {
+        name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || []
+      });
+      return weakens(l, cand) ? l : cand;
+    });
+    for (const rl of (data.lists || [])) {
+      if (byIdL.has(rl.id)) continue;                      // brand-new list: add it
+      merged.push({ id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
+        enabled: true, strict: lock.normalize() });
+    }
+    s.lists = merged;
+    if (data.adultFilter === true) s.adultFilter = true;
+    const wf = s.webFilter || {};
+    if (data.webFilter && data.webFilter.enabled && !wf.enabled) {
+      s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };   // switching ON = stricter
+    } else if (data.webFilter && wf.enabled && data.webFilter.enabled) {
+      // allow-list: removing allowed sites is stricter, adding is weaker
+      s.webFilter = { enabled: true, allowedSites: (wf.allowedSites || []).filter(x => (data.webFilter.allowedSites || []).includes(x)) };
+    }
+    applyingRemote = true;
+    store.set(s); try { engine.tick(); } catch (e) {}
+    applyingRemote = false;
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    return true;
+  }
   const byId = new Map((s.lists || []).map(l => [l.id, l]));
   s.lists = (data.lists || []).map(rl => {
     const o = byId.get(rl.id) || {};
@@ -109,6 +143,7 @@ function applyRemoteConfig(data) {
   applyingRemote = false;
   lastPushedJson = JSON.stringify(syncableConfig(store.get()));
   if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+  return true;
 }
 
 let usbSync = null;
@@ -273,7 +308,7 @@ if (gotLock) app.whenReady().then(() => {
     deviceName: require('os').hostname(),
     listsSnapshot: syncableConfig,
     applyLists: (data) => {
-      if (anyLockOn()) return false;
+      // Locked PCs merge too (only stricter changes are taken).
       applyRemoteConfig(data);
       // Unlike a change that CAME from the cloud, lists from the stick must be
       // uploaded to the account too, so clear the "already pushed" marker.
