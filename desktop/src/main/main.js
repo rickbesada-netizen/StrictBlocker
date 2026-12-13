@@ -271,7 +271,14 @@ if (gotLock) app.whenReady().then(() => {
     store,
     deviceName: require('os').hostname(),
     listsSnapshot: syncableConfig,
-    applyLists: (data) => { if (anyLockOn()) return false; applyRemoteConfig(data); return true; },
+    applyLists: (data) => {
+      if (anyLockOn()) return false;
+      applyRemoteConfig(data);
+      // Unlike a change that CAME from the cloud, lists from the stick must be
+      // uploaded to the account too, so clear the "already pushed" marker.
+      lastPushedJson = '';
+      return true;
+    },
     onChanged: () => {
       try { engine.tick(); } catch (e) {}
       if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
