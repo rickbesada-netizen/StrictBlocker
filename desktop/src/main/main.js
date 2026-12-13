@@ -660,11 +660,22 @@ if (gotLock) app.whenReady().then(() => {
       try {
         const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
         const exe = data.exe || 'StrictBlocker-Setup-' + (data.version || app.getVersion()) + '.exe';
-        const tmp = path.join(root, 'StrictBlocker-Setup.exe.part');
-        await downloadTo(UPDATE_BASE + '/' + exe, tmp);
-        fs.renameSync(tmp, path.join(root, 'StrictBlocker-Setup.exe'));
+        // Download to the PC first (fast, reliable), check it's complete, THEN
+        // copy to the stick. Writing a download straight to a slow stick left
+        // half-finished "StrictBlocker-Setup.exe.part" files behind.
+        const local = path.join(os.tmpdir(), 'StrictBlocker-Export-Setup.exe');
+        const expected = await downloadTo(UPDATE_BASE + '/' + exe, local);
+        const got = fs.statSync(local).size;
+        if (expected && got !== expected) throw new Error('download incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and export again.');
+        const part = path.join(root, 'StrictBlocker-Setup.exe.part');
+        fs.copyFileSync(local, part);
+        if (fs.statSync(part).size !== got) throw new Error('copying to the stick failed. Is it full or was it unplugged?');
+        fs.renameSync(part, path.join(root, 'StrictBlocker-Setup.exe'));
+        try { fs.unlinkSync(local); } catch (e) {}
         installer = true;
       } catch (e) { installerError = String(e.message || e); }
+      // Never leave a half-finished file on the stick.
+      try { fs.unlinkSync(path.join(root, 'StrictBlocker-Setup.exe.part')); } catch (e) {}
     }
     return { ok: true, root, installer, installerError, signedIn: !!account, email: account && account.email,
       lockdown: lockdown !== false, adminPwIncluded: !!(lockdown !== false && store.get().adminLockdownDone) };
@@ -715,8 +726,10 @@ if (gotLock) app.whenReady().then(() => {
         res.resume(); return resolve(downloadTo(res.headers.location, dest, redirects + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const expected = Number(res.headers['content-length']) || 0;
       const f = fs.createWriteStream(dest);
-      res.pipe(f); f.on('finish', () => f.close(() => resolve(dest))); f.on('error', reject);
+      res.on('error', reject); res.on('aborted', () => reject(new Error('download interrupted')));
+      res.pipe(f); f.on('finish', () => f.close(() => resolve(expected))); f.on('error', reject);
     }).on('error', reject);
   });
 
@@ -745,7 +758,9 @@ if (gotLock) app.whenReady().then(() => {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const exe = data.exe || 'StrictBlocker-Setup-' + (data.version || app.getVersion()) + '.exe';
       const dest = path.join(os.tmpdir(), 'StrictBlocker-Update.exe');
-      await downloadTo(UPDATE_BASE + '/' + exe, dest);
+      const expected = await downloadTo(UPDATE_BASE + '/' + exe, dest);
+      const got = fs.statSync(dest).size;
+      if (expected && got !== expected) return { error: 'The download was incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and try again.' };
       app.isQuitting = true;
       await shell.openPath(dest);           // runs the installer (UAC prompts)
       setTimeout(() => app.quit(), 1500);   // quit so it can replace the files
