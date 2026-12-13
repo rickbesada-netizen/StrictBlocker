@@ -151,7 +151,11 @@ async function createStickSignIn(password) {
   try {
     const { createClient } = require('@supabase/supabase-js');
     const c = creds();
-    const tmp = createClient(c.url, c.anon, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    // Same as the main client: Electron's Node 20 has no global WebSocket, so
+    // supabase-js throws on createClient unless we hand it the 'ws' package.
+    const opts = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+    try { opts.realtime = { transport: require('ws') }; } catch (e) {}
+    const tmp = createClient(c.url, c.anon, opts);
     const { data, error } = await tmp.auth.signInWithPassword({ email: email(), password });
     if (error) return { error: error.message === 'Invalid login credentials' ? 'Wrong password.' : error.message };
     return { ok: true, account: { v: 1, email: email(), url: c.url, anon: c.anon, refresh_token: data.session.refresh_token, createdAt: Date.now() } };
