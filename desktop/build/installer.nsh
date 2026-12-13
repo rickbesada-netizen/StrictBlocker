@@ -1,6 +1,53 @@
 ; Custom NSIS hooks for StrictBlocker (electron-builder).
 ; Runs during the (elevated, per-machine) install/uninstall.
 
+; ---------------------------------------------------------------------------
+; UPDATES. electron-builder runs the OLD version's uninstaller before copying
+; the new files, and gives up if that fails. Two things broke updates:
+;  1. The SYSTEM protection service runs StrictBlocker.exe from the install
+;     folder and the scheduled task restarts it every minute, so the old files
+;     stayed "in use" and the old uninstaller couldn't delete them.
+;  2. The old uninstaller can't tell an update from a real uninstall, so it
+;     wiped all settings and undid admin lockdown.
+; This runs in the NEW installer before the old uninstaller, and fixes both:
+; stop the service + every StrictBlocker process, then (only when Strict Mode
+; is off) release any leftover folder lock and swap the old wipe-everything
+; uninstall script for an update-safe one. customInstall restarts the service.
+; ---------------------------------------------------------------------------
+!macro customCheckAppRunning
+  DetailPrint "Stopping StrictBlocker and its protection service..."
+  nsExec::Exec 'schtasks /End /TN AppBlockerHelper'
+  nsExec::Exec 'schtasks /Change /TN AppBlockerHelper /DISABLE'
+  StrCpy $R9 0
+  sb_kill_loop:
+    nsExec::Exec 'taskkill /F /T /IM StrictBlocker.exe'
+    Sleep 1000
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq StrictBlocker.exe" /NH | find /I "StrictBlocker.exe"'
+    Pop $R8   ; exit code: 0 = still running
+    Pop $R6   ; output (unused)
+    IntOp $R9 $R9 + 1
+    ${If} $R8 == 0
+    ${AndIf} $R9 < 10
+      Goto sb_kill_loop
+    ${EndIf}
+
+  ${If} ${FileExists} "$INSTDIR\resources\app\src\helper\is-locked.ps1"
+    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\src\helper\is-locked.ps1"'
+    Pop $R7
+    ${If} $R7 != "1"
+      ; Not in Strict Mode: clear any leftover self-defense lock on the folder.
+      nsExec::Exec 'takeown /f "$INSTDIR" /r /d y'
+      nsExec::Exec 'icacls "$INSTDIR" /reset /t /c /q'
+      ; Make the OLD uninstaller update-safe: only stop the service, keep data.
+      FileOpen $0 "$INSTDIR\resources\app\src\helper\uninstall-windows.ps1" w
+      FileWrite $0 "# Replaced by the StrictBlocker updater: keep settings + admin lockdown.$\r$\n"
+      FileWrite $0 "Unregister-ScheduledTask -TaskName AppBlockerHelper -Confirm:$$false -ErrorAction SilentlyContinue$\r$\n"
+      FileWrite $0 "exit 0$\r$\n"
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro customInstall
   ; Point the helper launcher at the installed app with absolute paths.
   FileOpen $0 "$INSTDIR\resources\app\src\helper\run-helper.cmd" w
@@ -15,6 +62,12 @@
 !macroend
 
 !macro customUnInstall
+  ; During an UPDATE only stop the service; keep settings and admin lockdown.
+  ${If} ${isUpdated}
+    nsExec::Exec 'schtasks /End /TN AppBlockerHelper'
+    nsExec::Exec 'taskkill /F /T /IM StrictBlocker.exe'
+    Goto sb_uninstall_end
+  ${EndIf}
   ; Refuse to uninstall while any lock is active - removal is only allowed in the
   ; weekly buffer window (when Strict Mode is off).
   nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\src\helper\is-locked.ps1"'
@@ -26,4 +79,5 @@
   done:
   ; Remove the SYSTEM helper task and release every protection it applied.
   nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\src\helper\uninstall-windows.ps1"'
+  sb_uninstall_end:
 !macroend
