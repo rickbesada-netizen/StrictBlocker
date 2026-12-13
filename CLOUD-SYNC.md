@@ -48,6 +48,21 @@ bottom section of `desktop/supabase/schema.sql` once in Supabase → SQL Editor.
 Each device patches only the sections it changed, so phone and PC don't
 overwrite each other (unlike the older `configs` row).
 
+## USB stick sync (desktop, no account needed)
+Desktop app → Account & sync → **USB stick sync** → *Set up a USB stick…* and
+pick the stick. That creates a `StrictBlocker Sync` folder on it, filled with
+this PC's settings. Plug that stick into any other PC running StrictBlocker and
+it syncs within a few seconds: block lists, allowed sites, adult filter, Strict
+Mode (timer, password, schedule), weekly window and app allow-list. Leaving the
+stick in keeps syncing as you change things.
+
+- The newest change wins. A PC that has never synced takes the stick's settings.
+- Same safety rules as cloud sync: a PC in Strict Mode is never weakened by the
+  stick, and its stricter settings are written onto the stick instead.
+- The phone doesn't use the stick. Sign in to sync it with your PCs.
+- The stick holds the hashed Strict password, so keep it somewhere safe.
+- Code: `desktop/src/main/usbSync.js`.
+
 ## How it's built (for reference)
 - `cloud/CloudSync.kt` — sign in/up/out, device registration, push/pull of the
   block-lists JSON blob, and realtime subscriptions for configs + commands.

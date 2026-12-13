@@ -243,6 +243,22 @@
             <i>off</i> remotely still obeys that device's unlock method — it can't bypass a real lock.)</p>
         </div>
       </div>
+
+      <div class="card" id="usbCard">
+        <h3>USB stick sync</h3>
+        <p class="muted">No account or internet needed. Set a USB stick up once, then plug it into any PC with
+          StrictBlocker and that PC syncs with it automatically: block lists, allowed sites, adult filter,
+          Strict Mode (timer, password, schedule), weekly window and app allow-list. The newest change wins,
+          but a PC in Strict Mode is never weakened. Its stricter settings go onto the stick instead.</p>
+        <label class="row-between" style="padding:6px 0;cursor:pointer">
+          <span>Sync with USB sticks</span><input id="usbEnabled" type="checkbox" checked />
+        </label>
+        <div class="pick-actions">
+          <button id="usbSetup" class="btn-outline small">Set up a USB stick…</button>
+          <button id="usbSyncNow" class="btn-outline small">Sync now</button>
+        </div>
+        <p class="muted" id="usbStatus"></p>
+      </div>
       <label class="switch-row">
         <span>Launch at startup</span>
         <input id="startupToggle" type="checkbox" />
@@ -372,6 +388,10 @@
       </div>
       <p class="muted" id="appPickerSub">Tick the apps you want. Scroll or search to find them.</p>
       <input id="appPickerSearch" type="text" placeholder="Search apps…" class="input" />
+      <div class="pick-actions">
+        <button id="appPickerAll" class="btn-outline small">Select all</button>
+        <button id="appPickerNone" class="btn-outline small">Deselect all</button>
+      </div>
       <div id="appPickerList" class="pick-list">
         <p class="muted" id="appPickerLoading">Loading your apps…</p>
       </div>
