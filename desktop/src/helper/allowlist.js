@@ -10,7 +10,7 @@
 // LOCAL/NETWORK SERVICE, DWM, font driver host) and session 0 services are
 // never closed, nor anything on the essentials list.
 const { execFile } = require('child_process');
-const { WIN_ESSENTIALS } = require('../main/apps');
+const { WIN_ESSENTIALS, isAlwaysAllowed } = require('../main/apps');
 
 // Extra Windows bits that run in the user's session and must keep working.
 const EXTRA_ESSENTIALS = new Set([
@@ -57,7 +57,7 @@ async function reconcile(cfg) {
     for (const p of await listUserProcesses()) {
       if (p.session === 0) continue;                       // services
       if (!p.user || SERVICE_USERS.test(p.user)) continue;  // Windows' own accounts
-      if (WIN_ESSENTIALS.has(p.image) || EXTRA_ESSENTIALS.has(p.image) || allowed.has(p.image)) continue;
+      if (WIN_ESSENTIALS.has(p.image) || EXTRA_ESSENTIALS.has(p.image) || isAlwaysAllowed(p.image) || allowed.has(p.image)) continue;
       execFile('taskkill', ['/PID', p.pid, '/F', '/T'], { windowsHide: true }, () => {});
     }
   } catch (e) {} finally { busy = false; }

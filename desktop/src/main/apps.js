@@ -63,8 +63,26 @@ const WIN_ESSENTIALS = new Set([
   'appblocker.exe', 'appblocker-helper.exe', 'node.exe', 'electron.exe',
   // Trickster (antidetect browser) force-loads the same AppBlocker extension and
   // enforces the allow-list itself, so the app allow-list never closes it.
-  'trickster.exe'
+  'trickster.exe',
+  // Windows' own core processes (tasklist shows some without ".exe"). They
+  // can't be closed anyway and shouldn't show up as "being closed".
+  'system', 'system idle process', 'registry', 'memory compression', 'secure system',
+  'vmmem', 'vmmemwsl', 'vmwp.exe', 'vmcompute.exe', 'lsaiso.exe', 'wudfhost.exe', 'sgrmbroker.exe',
+  // Installing / updating / removing software must never be cut off halfway.
+  'msiexec.exe', 'trustedinstaller.exe', 'tiworker.exe', 'au_.exe', 'un_a.exe'
 ]);
+
+// Installers, updaters and uninstallers (e.g. "Trickster-Setup-2.1.exe",
+// "Uninstall Trickster.exe", "TricksterUpdate.exe") always run as admin. Since
+// the allow-list now also closes admin apps, they'd be killed mid-install, so
+// anything whose name says it's an installer/updater/uninstaller is let through.
+const INSTALLER_NAME = /(setup|install|update|updater)/i;
+
+// True for processes the allow-list must never close.
+function isAlwaysAllowed(image) {
+  const x = String(image || '').toLowerCase();
+  return WIN_ESSENTIALS.has(x) || MAC_ESSENTIALS.has(x) || INSTALLER_NAME.test(x);
+}
 const MAC_ESSENTIALS = new Set([
   'finder', 'dock', 'systemuiserver', 'windowserver', 'loginwindow', 'controlcenter', 'notificationcenter',
   'spotlight', 'coreservicesuiagent', 'universalcontrol', 'strictblocker', 'appblocker', 'electron'
@@ -84,7 +102,7 @@ async function enforceAllowOnly(allowedNames) {
   }).filter(Boolean));
   const running = await listProcesses();
   for (const proc of running) {
-    if (essentials.has(proc) || allowed.has(proc)) continue;
+    if (essentials.has(proc) || isAlwaysAllowed(proc) || allowed.has(proc)) continue;
     killByName(proc);
   }
 }
@@ -180,8 +198,8 @@ async function appsBlockedByAllow(allowedNames) {
   // listInstalledApps already drops essentials + StrictBlocker itself.
   const installed = await listInstalledApps();
   return installed
-    .filter(a => running.has(a.exe.toLowerCase()) && !allowed.has(a.exe.toLowerCase()))
+    .filter(a => running.has(a.exe.toLowerCase()) && !allowed.has(a.exe.toLowerCase()) && !isAlwaysAllowed(a.exe))
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
-module.exports = { WIN_ESSENTIALS, listProcesses, listInstalledApps, appsBlockedByAllow, enforce, enforceAllowOnly, killByName };
+module.exports = { WIN_ESSENTIALS, isAlwaysAllowed, listProcesses, listInstalledApps, appsBlockedByAllow, enforce, enforceAllowOnly, killByName };
