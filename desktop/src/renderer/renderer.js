@@ -768,8 +768,16 @@ if($('installUpdateBtn')) $('installUpdateBtn').onclick=async()=>{
   if(!confirm('Download and install the latest StrictBlocker now? The app will close while it updates.')) return;
   $('updateHint').textContent='Downloading update…';
   const r=await api.installUpdate();
-  if(r && r.error){ $('updateHint').textContent='⚠ '+r.error; }
-  else { $('updateHint').textContent='Installer launched — follow the prompts.'; }
+  if(r && r.error){ $('updateHint').textContent='⚠ '+r.error; return; }
+  if(!(r && r.viaHelper)){ $('updateHint').textContent='Installer launched — follow the prompts.'; return; }
+  // The protection service downloads + installs it; follow along.
+  const t=setInterval(async()=>{
+    let st=null; try{ st=await api.updateStatus(); }catch{}
+    if(!st || st.id!==r.id) return;
+    if(st.state==='downloading') $('updateHint').textContent='Downloading the update…';
+    else if(st.state==='installing') $('updateHint').textContent='Installing… StrictBlocker will close and reopen by itself in a minute.';
+    else if(st.state==='error'){ clearInterval(t); $('updateHint').textContent='⚠ Update failed: '+(st.err||'unknown error'); }
+  },1500);
 };
 renderVersion();
 doCheckUpdate(true);

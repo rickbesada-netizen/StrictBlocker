@@ -789,12 +789,14 @@ if (gotLock) app.whenReady().then(() => {
     return { version: b.version || app.getVersion(), build: b.build || 0 };
   });
 
+  const helperUp = () => { const hb = readAdminJson('helper-alive.json'); return !!(hb && hb.t && Date.now() - hb.t < 15000); };
+  ipcMain.handle('update:status', () => readAdminJson('update-status.json'));
   ipcMain.handle('update:check', async () => {
     const cur = currentBuildInfo();
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const latest = Number(data.build) || 0;
-      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() };
+      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() && !helperUp() };
     } catch (e) {
       return { current: Number(cur.build) || 0, latest: null, error: 'Could not reach the update server (no internet?).', strictOn: anyLockOn() };
     }
@@ -802,8 +804,25 @@ if (gotLock) app.whenReady().then(() => {
 
   ipcMain.handle('update:install', async () => {
     if (process.platform !== 'win32') return { error: 'Windows only' };
-    // Hard gate: no updating while anything is locked - keeps this from being a
-    // way around Strict Mode.
+    // Preferred path: the protection service (SYSTEM) downloads + installs the
+    // official update itself. Works during Strict Mode and as a Standard user
+    // (admin lockdown) - updating is allowed, only uninstalling is blocked.
+    const hb = readAdminJson('helper-alive.json');
+    if (hb && hb.t && Date.now() - hb.t < 15000) {
+      const id = 'up-' + Date.now();
+      fs.writeFileSync(adminFile('update-request.json'), JSON.stringify({ id, t: Date.now() }));
+      // Reopen StrictBlocker in this account once the new version is in (the
+      // installer closes this window; a silent SYSTEM install can't reopen it).
+      const exePath = process.execPath.replace(/'/g, "''");
+      const status = adminFile('update-status.json').replace(/'/g, "''");
+      const ps = "$end=(Get-Date).AddMinutes(15); while((Get-Date) -lt $end){ Start-Sleep 5; " +
+        "try { $s = Get-Content -Raw '" + status + "' | ConvertFrom-Json } catch { continue }; " +
+        "if($s.id -eq '" + id + "' -and $s.state -eq 'error'){ break }; " +
+        "if($s.id -eq '" + id + "' -and $s.state -eq 'done'){ Start-Sleep 3; if(-not (Get-Process StrictBlocker -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 -and $_.MainWindowHandle -ne 0 })){ Start-Process '" + exePath + "' }; break } }";
+      try { require('child_process').spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch (e) {}
+      return { ok: true, viaHelper: true, id };
+    }
+    // No protection service: the normal installer (asks for admin rights).
     if (anyLockOn()) return { error: 'Turn Strict Mode off first (Strict Mode tab), then update.' };
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));

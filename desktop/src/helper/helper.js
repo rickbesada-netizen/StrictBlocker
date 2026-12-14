@@ -21,6 +21,7 @@ const selfdefense = require('./selfdefense');
 const frozen = require('./frozen');
 const accounts = require('./accounts');
 const allowlist = require('./allowlist');
+const selfupdate = require('./selfupdate');
 
 const CONFIG_DIR = path.dirname(configFile());
 
@@ -49,6 +50,8 @@ function tick() {
     // Admin-lockdown worker + heartbeat. Runs even when cfg is briefly null
     // (it treats that as locked, so it never leaks the password mid-write).
     accounts.tick(cfg, CONFIG_DIR).catch(() => {});
+    // Official StrictBlocker updates (works during Strict Mode + admin lockdown).
+    selfupdate.tick(CONFIG_DIR).catch(() => {});
     if (!cfg) return; // config briefly unreadable (mid-write) - keep what's there
     hosts.applyDomains(desiredDomains(cfg));
     safedns.sync(!!cfg.adultFilter);
