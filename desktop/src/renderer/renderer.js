@@ -635,7 +635,7 @@ function renderFilter(){
   $('appToggle').checked=!!af.enabled;
   if(document.activeElement!==$('allowedApps')) $('allowedApps').value=(af.allowedApps||[]).join('\n');
   $('appHint').textContent = af.enabled
-    ? 'On: only the apps above can run — everything else is closed on sight (StrictBlocker must stay open).'
+    ? 'On: only the apps above can run — everything else is closed on sight, including apps running as administrator (keeps working even with the StrictBlocker window closed).'
     : 'Off: apps run normally (only your block lists apply).';
 
   updateBlockedViews();

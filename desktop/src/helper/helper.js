@@ -7,7 +7,8 @@
 // place. Because it runs elevated and restarts on kill, blocking survives the
 // UI being closed or the hosts file being hand-edited.
 //
-// It intentionally does NOT kill apps - that's the UI's job while it's open.
+// Block-list apps are closed by the UI. The app ALLOW-LIST is also enforced
+// here, because only an elevated process can close apps running as admin.
 const fs = require('fs');
 const path = require('path');
 const { configFile } = require('../shared/paths');
@@ -19,6 +20,7 @@ const bitlocker = require('../main/bitlocker');
 const selfdefense = require('./selfdefense');
 const frozen = require('./frozen');
 const accounts = require('./accounts');
+const allowlist = require('./allowlist');
 
 const CONFIG_DIR = path.dirname(configFile());
 
@@ -53,6 +55,8 @@ function tick() {
     // Self-defense (Windows): Safe-Mode lockout + install-dir ACLs while locked,
     // auto-released in the weekly buffer. Never touches WinRE/boot. Fail-open.
     selfdefense.reconcile(cfg);
+    // App allow-list: close non-allowed apps, including ones running as admin.
+    allowlist.reconcile(cfg).catch(() => {});
     // Scheduled Sign-Out: sign out the chosen Windows account during its schedule
     // (lifted during the weekly window).
     frozen.reconcile(cfg);

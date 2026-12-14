@@ -184,4 +184,4 @@ async function appsBlockedByAllow(allowedNames) {
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
-module.exports = { listProcesses, listInstalledApps, appsBlockedByAllow, enforce, enforceAllowOnly, killByName };
+module.exports = { WIN_ESSENTIALS, listProcesses, listInstalledApps, appsBlockedByAllow, enforce, enforceAllowOnly, killByName };
