@@ -431,7 +431,11 @@ class AppBlockAccessibilityService : AccessibilityService() {
             // active, so installs are unaffected when it's off.) Other apps install
             // and uninstall freely.
             if (namesApp) {
-                kickOut("Turn off Strict Mode to update or remove StrictBlocker")
+                // Exception (opt-in): an update the in-app updater itself just
+                // opened, and only if the screen isn't an uninstall.
+                val updating = StrictOptionsStore.selfUpdateInProgress(this) &&
+                    !containsAny(root, UNINSTALL_WORDS)
+                if (!updating) kickOut("Turn off Strict Mode to update or remove StrictBlocker")
             }
             return
         }

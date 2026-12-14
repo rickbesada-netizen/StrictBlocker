@@ -17,7 +17,10 @@ private data class OptionRow(
     val description: String,
     val caveat: String?,
     val isChecked: (SelectOptionsActivity) -> Boolean,
-    val onChanged: (SelectOptionsActivity, Boolean) -> Unit
+    val onChanged: (SelectOptionsActivity, Boolean) -> Unit,
+    // true = switching it ON makes things LESS strict, so it can only be turned
+    // on while Strict Mode is off (but can always be turned off).
+    val loosens: Boolean = false
 )
 
 class SelectOptionsActivity : AppCompatActivity() {
@@ -98,6 +101,14 @@ class SelectOptionsActivity : AppCompatActivity() {
                 caveat = null,
                 isChecked = { StrictOptionsStore.isBlockReinstalledApps(this) },
                 onChanged = { _, checked -> StrictOptionsStore.setBlockReinstalledApps(this, checked) }
+            ),
+            OptionRow(
+                title = "Allow StrictBlocker updates during Strict Mode",
+                description = "Off: you must turn Strict Mode off to update StrictBlocker. On: the in-app updater (Profile tab) can install official updates while Strict Mode stays on. Uninstalling is still blocked, and an APK opened from anywhere else is still blocked.",
+                caveat = "This loosens Strict Mode, so it can only be switched on while Strict Mode is off.",
+                isChecked = { StrictOptionsStore.isAllowSelfUpdate(this) },
+                onChanged = { _, checked -> StrictOptionsStore.setAllowSelfUpdate(this, checked) },
+                loosens = true
             )
         )
 
@@ -114,6 +125,18 @@ class SelectOptionsActivity : AppCompatActivity() {
 
             val switch = itemView.findViewById<SwitchCompat>(R.id.optionSwitch)
             switch.isChecked = row.isChecked(this)
+            if (row.loosens) {
+                // A loosening option: can't be switched ON during Strict Mode.
+                switch.isEnabled = !(StrictModeStore.isActive(this) && !switch.isChecked)
+                switch.setOnCheckedChangeListener { view, checked ->
+                    if (checked && StrictModeStore.isActive(this)) {
+                        view.isChecked = false
+                        return@setOnCheckedChangeListener
+                    }
+                    row.onChanged(this, checked)
+                    if (!checked && StrictModeStore.isActive(this)) view.isEnabled = false
+                }
+            } else {
             // Frozen only if it was already ON when Strict Mode started.
             switch.isEnabled = !StrictModeStore.freezeOn(this, switch.isChecked)
             switch.setOnCheckedChangeListener { view, checked ->
@@ -123,6 +146,7 @@ class SelectOptionsActivity : AppCompatActivity() {
                 }
                 row.onChanged(this, checked)
                 if (checked && StrictModeStore.isActive(this)) view.isEnabled = false
+            }
             }
 
             if (row.title == "Disable StrictBlocker uninstalling") {
