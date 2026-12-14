@@ -80,7 +80,7 @@ class Engine {
 
     // App allow-list: when on, close everything except the allowed apps.
     const af = this.store.get().appFilter;
-    if (af && af.enabled) await apps.enforceAllowOnly(af.allowedApps || []);
+    if (af && af.enabled) await apps.enforceAllowOnly(af.allowedApps || [], { installers: !!this.store.get().allowListInstallers });
   }
 
   // Called when blocking is fully turned off (nothing locked and the app quits).

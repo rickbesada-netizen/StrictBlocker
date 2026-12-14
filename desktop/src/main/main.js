@@ -341,6 +341,18 @@ if (gotLock) app.whenReady().then(() => {
     extBeats: extserver.beatAges()          // per-browser: ms since last heartbeat
   }));
 
+  // Loosening switches: ON only while Strict Mode is off; OFF any time.
+  ipcMain.handle('settings:strictOptions', (_e, patch = {}) => {
+    const s = store.get();
+    for (const k of ['strictAllowUpdates', 'allowListInstallers']) {
+      if (typeof patch[k] !== 'boolean' || patch[k] === !!s[k]) continue;
+      if (patch[k] && anyLockOn()) return { error: 'Turn Strict Mode off first. Options that loosen it can only be switched on while it\'s off.' };
+      s[k] = patch[k];
+    }
+    store.set(s); try { engine.tick(); } catch (e) {}
+    return { ...store.get() };
+  });
+
   ipcMain.handle('settings:enforcement', (_e, on) => {
     // Can't turn OFF browser enforcement while the global Strict Mode is on.
     if (!on && lock.isOn(store.get().strict)) return { error: 'Locked by Strict Mode' };
@@ -796,7 +808,7 @@ if (gotLock) app.whenReady().then(() => {
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const latest = Number(data.build) || 0;
-      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() && !helperUp() };
+      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() && !(helperUp() && store.get().strictAllowUpdates && lock.isOn(store.get().strict) && Date.parse(data.time || '') < (store.get().strict.activatedAt || 0)) };
     } catch (e) {
       return { current: Number(cur.build) || 0, latest: null, error: 'Could not reach the update server (no internet?).', strictOn: anyLockOn() };
     }
@@ -808,6 +820,7 @@ if (gotLock) app.whenReady().then(() => {
     // official update itself. Works during Strict Mode and as a Standard user
     // (admin lockdown) - updating is allowed, only uninstalling is blocked.
     const hb = readAdminJson('helper-alive.json');
+    if (anyLockOn() && !store.get().strictAllowUpdates) return { error: 'Updates are locked while Strict Mode is on. (You can allow them in the Strict Mode tab while it\'s off.)' };
     if (hb && hb.t && Date.now() - hb.t < 15000) {
       const id = 'up-' + Date.now();
       fs.writeFileSync(adminFile('update-request.json'), JSON.stringify({ id, t: Date.now() }));

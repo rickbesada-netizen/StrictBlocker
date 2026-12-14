@@ -51,7 +51,7 @@ function tick() {
     // (it treats that as locked, so it never leaks the password mid-write).
     accounts.tick(cfg, CONFIG_DIR).catch(() => {});
     // Official StrictBlocker updates (works during Strict Mode + admin lockdown).
-    selfupdate.tick(CONFIG_DIR).catch(() => {});
+    selfupdate.tick(CONFIG_DIR, cfg).catch(() => {});
     if (!cfg) return; // config briefly unreadable (mid-write) - keep what's there
     hosts.applyDomains(desiredDomains(cfg));
     safedns.sync(!!cfg.adultFilter);

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getState: () => ipcRenderer.invoke('state:get'),
+  setStrictOptions: (patch) => ipcRenderer.invoke('settings:strictOptions', patch),
 
   // Lists
   saveList: (list) => ipcRenderer.invoke('lists:save', list),

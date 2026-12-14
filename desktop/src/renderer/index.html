@@ -99,6 +99,24 @@
         </div>
       </div>
 
+      <div class="card">
+        <h3>Exceptions while Strict Mode is on</h3>
+        <p class="muted">Off is strictest: nothing new can be installed until Strict Mode ends. These can only be
+          switched <b>on</b> while Strict Mode is off, and switched off any time.</p>
+        <label class="row-between" style="padding:6px 0;cursor:pointer">
+          <span><b>Allow StrictBlocker updates during Strict Mode</b><br>
+            <span class="muted">Only versions published <i>before</i> you turned Strict Mode on, so a version made
+            during the lock waits until it's over.</span></span>
+          <input id="optAllowUpdates" type="checkbox" style="margin-left:12px" />
+        </label>
+        <label class="row-between" style="padding:6px 0;cursor:pointer">
+          <span><b>Let installers &amp; updaters through the app allow-list</b><br>
+            <span class="muted">Setup, install, update and uninstall programs (e.g. a Trickster update) aren't
+            closed by the app allow-list.</span></span>
+          <input id="optAllowInstallers" type="checkbox" style="margin-left:12px" />
+        </label>
+      </div>
+
       <!-- Weekly unlock window -->
       <div class="card">
         <h3>Weekly unlock window</h3>

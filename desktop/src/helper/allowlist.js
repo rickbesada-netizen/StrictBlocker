@@ -57,7 +57,7 @@ async function reconcile(cfg) {
     for (const p of await listUserProcesses()) {
       if (p.session === 0) continue;                       // services
       if (!p.user || SERVICE_USERS.test(p.user)) continue;  // Windows' own accounts
-      if (WIN_ESSENTIALS.has(p.image) || EXTRA_ESSENTIALS.has(p.image) || isAlwaysAllowed(p.image) || allowed.has(p.image)) continue;
+      if (WIN_ESSENTIALS.has(p.image) || EXTRA_ESSENTIALS.has(p.image) || isAlwaysAllowed(p.image, { installers: !!cfg.allowListInstallers }) || allowed.has(p.image)) continue;
       execFile('taskkill', ['/PID', p.pid, '/F', '/T'], { windowsHide: true }, () => {});
     }
   } catch (e) {} finally { busy = false; }

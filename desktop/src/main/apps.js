@@ -68,20 +68,22 @@ const WIN_ESSENTIALS = new Set([
   // can't be closed anyway and shouldn't show up as "being closed".
   'system', 'system idle process', 'registry', 'memory compression', 'secure system',
   'vmmem', 'vmmemwsl', 'vmwp.exe', 'vmcompute.exe', 'lsaiso.exe', 'wudfhost.exe', 'sgrmbroker.exe',
-  // Installing / updating / removing software must never be cut off halfway.
-  'msiexec.exe', 'trustedinstaller.exe', 'tiworker.exe', 'au_.exe', 'un_a.exe'
+  // Windows Update's own installer service.
+  'trustedinstaller.exe', 'tiworker.exe'
 ]);
 
 // Installers, updaters and uninstallers (e.g. "Trickster-Setup-2.1.exe",
-// "Uninstall Trickster.exe", "TricksterUpdate.exe") always run as admin. Since
-// the allow-list now also closes admin apps, they'd be killed mid-install, so
-// anything whose name says it's an installer/updater/uninstaller is let through.
+// "Uninstall Trickster.exe", Windows Installer). Only let through the
+// allow-list when the user switched on "Let installers through" (off by
+// default: with it off, nothing new can be installed while the allow-list is on).
 const INSTALLER_NAME = /(setup|install|update|updater)/i;
+const INSTALLER_EXES = new Set(['msiexec.exe', 'au_.exe', 'un_a.exe']);
+const isInstaller = (x) => INSTALLER_EXES.has(x) || INSTALLER_NAME.test(x);
 
 // True for processes the allow-list must never close.
-function isAlwaysAllowed(image) {
+function isAlwaysAllowed(image, opts = {}) {
   const x = String(image || '').toLowerCase();
-  return WIN_ESSENTIALS.has(x) || MAC_ESSENTIALS.has(x) || INSTALLER_NAME.test(x);
+  return WIN_ESSENTIALS.has(x) || MAC_ESSENTIALS.has(x) || (!!opts.installers && isInstaller(x));
 }
 const MAC_ESSENTIALS = new Set([
   'finder', 'dock', 'systemuiserver', 'windowserver', 'loginwindow', 'controlcenter', 'notificationcenter',
@@ -90,7 +92,7 @@ const MAC_ESSENTIALS = new Set([
 
 // App allow-list: close every running app EXCEPT the allowed ones (and the
 // essentials above). allowedNames: array of executable names.
-async function enforceAllowOnly(allowedNames) {
+async function enforceAllowOnly(allowedNames, opts = {}) {
   const win = process.platform === 'win32';
   const essentials = win ? WIN_ESSENTIALS : MAC_ESSENTIALS;
   const allowed = new Set((allowedNames || []).map(s => {
@@ -102,7 +104,7 @@ async function enforceAllowOnly(allowedNames) {
   }).filter(Boolean));
   const running = await listProcesses();
   for (const proc of running) {
-    if (essentials.has(proc) || isAlwaysAllowed(proc) || allowed.has(proc)) continue;
+    if (essentials.has(proc) || isAlwaysAllowed(proc, opts) || allowed.has(proc)) continue;
     killByName(proc);
   }
 }
@@ -185,7 +187,7 @@ async function mergeRunning(apps) {
 // now would be (or are being) closed — i.e. installed apps currently running
 // that aren't allowed and aren't essentials. Used so the user can SEE what the
 // allow-list is closing, instead of guessing. Returns [{ name, exe }].
-async function appsBlockedByAllow(allowedNames) {
+async function appsBlockedByAllow(allowedNames, opts = {}) {
   const win = process.platform === 'win32';
   const allowed = new Set((allowedNames || []).map(s => {
     let x = String(s).trim().toLowerCase();
@@ -198,7 +200,7 @@ async function appsBlockedByAllow(allowedNames) {
   // listInstalledApps already drops essentials + StrictBlocker itself.
   const installed = await listInstalledApps();
   return installed
-    .filter(a => running.has(a.exe.toLowerCase()) && !allowed.has(a.exe.toLowerCase()) && !isAlwaysAllowed(a.exe))
+    .filter(a => running.has(a.exe.toLowerCase()) && !allowed.has(a.exe.toLowerCase()) && !isAlwaysAllowed(a.exe, opts))
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 

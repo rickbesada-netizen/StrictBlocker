@@ -740,6 +740,22 @@ $('saveAllowedApps').onclick=async()=>{
   if(r.error){ alert(r.error); } else { state=r; renderFilter(); }
 };
 
+// ---- Strict Mode exceptions (loosening switches) ----
+function renderStrictOptions(){
+  if(!$('optAllowUpdates') || !state) return;
+  $('optAllowUpdates').checked=!!state.strictAllowUpdates;
+  $('optAllowInstallers').checked=!!state.allowListInstallers;
+}
+for(const [id,key] of [['optAllowUpdates','strictAllowUpdates'],['optAllowInstallers','allowListInstallers']]){
+  if(!$(id)) continue;
+  $(id).onchange=async(e)=>{
+    const r=await api.setStrictOptions({[key]:e.target.checked});
+    if(r && r.error){ alert(r.error); e.target.checked=!e.target.checked; return; }
+    state=r; renderStrictOptions(); doCheckUpdate(true);
+  };
+}
+setInterval(renderStrictOptions,3000);
+
 // ---- Updates ----
 async function renderVersion(){
   if(!api.updateVersion || !$('verText')) return;

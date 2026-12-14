@@ -51,7 +51,7 @@ const run = (cmd, args) => new Promise(r => execFile(cmd, args, { windowsHide: t
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } };
 const writeJson = (f, o) => { try { fs.writeFileSync(f, JSON.stringify(o)); } catch (e) {} };
 
-async function tick(dir) {
+async function tick(dir, cfg) {
   if (process.platform !== 'win32') return;
   const statusFile = path.join(dir, 'update-status.json');
   const reqFile = path.join(dir, 'update-request.json');
@@ -76,6 +76,16 @@ async function tick(dir) {
     fs.mkdirSync(upd, { recursive: true });
     await run('icacls', [upd, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-32-545:(OI)(CI)RX']);
     const info = JSON.parse(await getText(BASE + '/version.json'));
+    // During Strict Mode: only if the user allowed it, and only versions that
+    // were published BEFORE Strict Mode was turned on (cooling-off), so a
+    // bypass written mid-lock can't be installed until the lock is over.
+    if (!cfg) throw new Error('settings unreadable, try again');
+    const st = cfg.strict || {};
+    if (st.enabled) {
+      if (!cfg.strictAllowUpdates) throw new Error('updates are locked while Strict Mode is on (turn on "Allow StrictBlocker updates during Strict Mode" while unlocked)');
+      const published = Date.parse(info.time || '') || Infinity;
+      if (!(published < (st.activatedAt || 0))) throw new Error('this version was published after you turned Strict Mode on, so it can only be installed once Strict Mode is off');
+    }
     const exeName = String(info.exe || ('StrictBlocker-Setup-' + info.version + '.exe'));
     if (!/^[\w.\-]+\.exe$/.test(exeName)) throw new Error('bad installer name');
     const exe = path.join(upd, 'StrictBlocker-Setup.exe');

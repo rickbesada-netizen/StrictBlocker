@@ -58,6 +58,8 @@ function snapshot(s, section) {
   const af = s.appFilter || {};
   return {
     strictBrowserEnforcement: s.strictBrowserEnforcement !== false,
+    strictAllowUpdates: !!s.strictAllowUpdates,
+    allowListInstallers: !!s.allowListInstallers,
     appFilter: { enabled: !!af.enabled, allowedApps: [...(af.allowedApps || [])].sort() }
   };
 }
@@ -125,6 +127,11 @@ function apply(s, section, r) {
     if (typeof r.strictBrowserEnforcement === 'boolean') {
       if (locked && !r.strictBrowserEnforcement && s.strictBrowserEnforcement !== false) refused = true;
       else s.strictBrowserEnforcement = r.strictBrowserEnforcement;
+    }
+    // Loosening switches: a locked PC only accepts them being turned OFF.
+    for (const k of ['strictAllowUpdates', 'allowListInstallers']) {
+      if (typeof r[k] !== 'boolean' || r[k] === !!s[k]) continue;
+      if (locked && r[k]) refused = true; else s[k] = r[k];
     }
     if (r.appFilter) {
       const cur = s.appFilter || { enabled: false, allowedApps: [] };
