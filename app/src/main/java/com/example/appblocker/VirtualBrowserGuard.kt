@@ -17,6 +17,10 @@ object VirtualBrowserGuard {
 
         val isLoophole =
             VirtualBrowserBlocklist.contains(pkg) ||
+                // Ships its own browser engine or an app-cloner sandbox, whatever
+                // it's called and however it registers (anti-detect browsers,
+                // renamed browsers, "dual space" apps, virtual phones).
+                BrowserEngineDetector.detect(context, pkg) != null ||
                 // ANY browser we can't read/verify is a bypass risk while this
                 // option is on - including obscure / store-downloaded browsers
                 // discovered dynamically, not just ones in our static lists.
