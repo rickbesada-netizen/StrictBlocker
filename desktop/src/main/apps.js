@@ -1,6 +1,7 @@
 // App blocking: poll running processes and terminate any that match a blocked
 // app. Cross-platform via built-in OS commands (no native deps).
 const { execFile } = require('child_process');
+const tricksterlink = require('./tricksterlink');
 
 function listProcesses() {
   return new Promise(resolve => {
@@ -63,7 +64,7 @@ const WIN_ESSENTIALS = new Set([
   'appblocker.exe', 'appblocker-helper.exe', 'node.exe', 'electron.exe',
   // Trickster (antidetect browser) force-loads the same AppBlocker extension and
   // enforces the allow-list itself, so the app allow-list never closes it.
-  'trickster.exe'
+  'trickster.exe', 'trickster3.exe'
 ]);
 const MAC_ESSENTIALS = new Set([
   'finder', 'dock', 'systemuiserver', 'windowserver', 'loginwindow', 'controlcenter', 'notificationcenter',
@@ -85,6 +86,7 @@ async function enforceAllowOnly(allowedNames) {
   const running = await listProcesses();
   for (const proc of running) {
     if (essentials.has(proc) || allowed.has(proc)) continue;
+    if (/^firefox(\.exe)?$/.test(proc) && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's windows
     killByName(proc);
   }
 }

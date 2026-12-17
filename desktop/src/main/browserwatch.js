@@ -14,6 +14,7 @@
 const apps = require('./apps');
 const extserver = require('./extserver');
 const browserdetect = require('./browserdetect');
+const tricksterlink = require('./tricksterlink');
 const { listActive } = require('../shared/schedule');
 
 // The extension heartbeats every ~30s (alarm wakes the worker even when idle),
@@ -201,7 +202,9 @@ async function tick(store) {
     }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
     const grace = seenFreshIds.has(id) ? QUICK_GRACE_MS : GRACE_MS;
-    if (now - firstSeen.get(b) >= grace) apps.killByName(b);
+    if (now - firstSeen.get(b) < grace) continue;
+    if (id === 'firefox' && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's own windows
+    apps.killByName(b);
   }
 
   // Trickster: same rule as Chrome, via its self-reported 'trickster' beats.

@@ -30,6 +30,11 @@ object BlockEngine {
     fun isSettingsPackage(pkg: String): Boolean =
         pkg in SETTINGS_PACKAGES || pkg.endsWith(".settings")
 
+    // Does the list apply to this app? An allow-list also lets in a new version of a ticked app.
+    private fun covers(context: Context, list: BlockList, pkg: String, essentials: Set<String>): Boolean =
+        list.targetsApp(pkg, essentials) &&
+            !(list.allowMode && AppVersions.isNewVersionOfAny(context, pkg, list.apps))
+
     // ----- List state -----
 
     fun isListBlocking(context: Context, list: BlockList, now: Long = System.currentTimeMillis()): Boolean {
@@ -51,7 +56,7 @@ object BlockEngine {
         var ms = 0L
         var opens = 0
         for ((pkg, s) in UsageTracker.today(context, now)) {
-            if (list.targetsApp(pkg, essentials)) {
+            if (covers(context, list, pkg, essentials)) {
                 ms += s.timeMs
                 opens += s.launches
             }
@@ -77,7 +82,7 @@ object BlockEngine {
             // Allow-list mode: only ever block real, openable apps - not hidden
             // system services that flash over an allowed app.
             if (candidate.allowMode && !AppCatalog.isLaunchableApp(context, pkg)) false
-            else candidate.targetsApp(pkg, essentials)
+            else covers(context, candidate, pkg, essentials)
         } ?: return null
         return BlockDecision(
             title = "${AppCatalog.label(context, pkg)} is blocked",
@@ -114,7 +119,7 @@ object BlockEngine {
         if (!AdultBlockStore.isEnabled(context)) return null
         if (!AdultBlockStore.blockUnsupportedBrowsers(context)) return null
         if (!BrowserUrlReader.isWebBrowser(context, pkg)) return null
-        if (BrowserUrlReader.isSupportedBrowser(pkg)) return null
+        if (BrowserUrlReader.isSupportedBrowser(pkg) || TricksterLink.isLinked(context, pkg)) return null
         return BlockDecision(
             title = "${AppCatalog.label(context, pkg)} is blocked",
             subtitle = "The adult content filter can't check this browser, so it's blocked. Use Chrome, Firefox, Samsung Internet or Edge."
@@ -125,7 +130,7 @@ object BlockEngine {
         val lists = blockingLists(context).filter { it.blockNotifications }
         if (lists.isEmpty()) return false
         val essentials = AppCatalog.essentialPackages(context)
-        return lists.any { it.targetsApp(pkg, essentials) }
+        return lists.any { covers(context, it, pkg, essentials) }
     }
 
     // For Strict Mode's "Follow schedules" unlock method.

@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { listActive } = require('../shared/schedule');
 const sites = require('../shared/sites');
+const tricksterlink = require('./tricksterlink');
 
 const PORT = 47113; // localhost only
 const CRX_PATH = path.join(__dirname, '..', 'extension', 'appblocker.crx');
@@ -49,6 +50,13 @@ function start(store) {
       });
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(body);
+    }
+
+    if (req.url.startsWith('/heartbeat?b=trickster3&')) {
+      // Kept apart from the extension's beats: it says nothing about other browsers.
+      tricksterlink.report(new URL(req.url, 'http://x').searchParams.get('dir'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end('{"ok":true}');
     }
 
     if (req.url.startsWith('/heartbeat')) {

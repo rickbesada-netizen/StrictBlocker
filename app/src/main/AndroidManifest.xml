@@ -132,6 +132,12 @@
             </intent-filter>
         </service>
 
+        <!-- Trickster asks this before opening any page. It checks who is asking. -->
+        <provider
+            android:name=".FilterProvider"
+            android:authorities="com.example.appblocker.filter"
+            android:exported="true" />
+
         <!-- Serves the downloaded update APK to the system installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
