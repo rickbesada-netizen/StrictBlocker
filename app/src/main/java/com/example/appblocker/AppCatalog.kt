@@ -13,6 +13,8 @@ object AppCatalog {
 
     @Volatile
     private var launchableCache: Set<String>? = null
+    @Volatile
+    private var launchableAt = 0L
 
     // Every app with a launcher icon, excluding AppBlocker itself.
     fun launcherApps(context: Context): List<AppInfo> {
@@ -30,12 +32,15 @@ object AppCatalog {
     // (e.g. Samsung "Personal data intelligence") that briefly appear over an
     // allowed app and would otherwise kick the user out of it.
     fun isLaunchableApp(context: Context, pkg: String): Boolean {
-        launchableCache?.let { return pkg in it }
+        // Refreshed every 30 seconds, so an app installed a moment ago counts too.
+        val now = System.currentTimeMillis()
+        launchableCache?.let { if (now - launchableAt in 0 until 30_000L) return pkg in it }
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val set = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
             .map { it.activityInfo.packageName }.toHashSet()
         launchableCache = set
+        launchableAt = now
         return pkg in set
     }
 
