@@ -979,6 +979,9 @@ async function renderCloud(){
   inn.style.display    = (st.configured && st.signedIn) ? '' : 'none';
   if(st.signedIn){
     $('cloudWho').textContent = st.email || '(account)';
+    const ss=$('cloudSyncSettings');
+    if(ss){ ss.checked = st.syncSettings !== false;
+      ss.onchange=async()=>{ ss.disabled=true; try{ await api.cloudSyncSettings(ss.checked); await refresh(); } finally { ss.disabled=false; } }; }
     let devs=[]; try{ devs=await api.cloudDevices(); }catch{}
     const box=$('cloudDevices');
     const others = devs.filter(d=>!d.isThis).length;

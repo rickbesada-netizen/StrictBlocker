@@ -1,0 +1,184 @@
+// Settings + Strict Mode sync (the `synced_settings` row), shared with the phone.
+//
+// Sections (each patched on its own, so a phone and a PC never overwrite each
+// other's parts):
+//   strict       - central Strict Mode: on/off, activatedAt, methods, timer,
+//                  cooldown, password hash, schedule ranges (same shape as Android)
+//   weeklyWindow - the weekly unlock window
+//   adultFilter  - adult-site filter on/off
+//   desktop      - PC-only settings (browser enforcement, app allow-list)
+//
+// Safety rules for a remote change (mirrors Android SettingsSync.kt):
+//   - anything STRICTER is always applied (Strict on, longer timer, filter on...);
+//   - anything that would WEAKEN this PC while Strict Mode is on is refused,
+//     unless this PC could do the same thing itself right now (e.g. "Strict off"
+//     is accepted once the timer has run out here too and the weekly window, if
+//     enabled, is open). Refused sections are pushed back so the stricter state
+//     wins everywhere.
+const lock = require('../shared/lock');
+const weekly = require('../shared/weekly');
+
+const SECTIONS = ['strict', 'weeklyWindow', 'adultFilter', 'desktop'];
+
+// Stable JSON (sorted keys) so key order from Postgres doesn't look like a change.
+function canon(v) {
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.keys(v).filter(k => !k.startsWith('_')).sort()
+      .map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  }
+  return JSON.stringify(v === undefined ? null : v);
+}
+
+function cleanRanges(ranges) {
+  return (ranges || []).map(r => ({
+    days: (r.days || []).map(Number).filter(d => d >= 0 && d <= 6).sort((a, b) => a - b),
+    start: String(r.start || '00:00'), end: String(r.end || '00:00')
+  }));
+}
+
+function snapshot(s, section) {
+  if (section === 'strict') {
+    const st = lock.normalize(s.strict);
+    return {
+      enabled: !!st.enabled,
+      activatedAt: st.enabled ? (st.activatedAt || 0) : 0,
+      methods: [...(st.methods || [])].sort(),
+      timerMinutes: Number(st.waitMinutes) || 0,
+      cooldownSeconds: Number(st.cooldownSeconds) || 0,
+      passwordHash: st.passwordHash || '',
+      ranges: cleanRanges(st.ranges)
+    };
+  }
+  if (section === 'weeklyWindow') {
+    const w = s.weeklyWindow || {};
+    return { enabled: !!w.enabled, day: Number(w.day) || 0, start: w.start || '03:00', minutes: Math.max(1, Number(w.minutes) || 1) };
+  }
+  if (section === 'adultFilter') return { enabled: !!s.adultFilter };
+  const af = s.appFilter || {};
+  return {
+    strictBrowserEnforcement: s.strictBrowserEnforcement !== false,
+    appFilter: { enabled: !!af.enabled, allowedApps: [...(af.allowedApps || [])].sort() }
+  };
+}
+
+function weeklyClosed(s) {
+  const w = s.weeklyWindow;
+  return !!(w && w.enabled && !weekly.withinWeeklyWindow(w));
+}
+
+// Could this PC turn Strict Mode off by itself right now? (Password / cooldown
+// / charger were already satisfied on the device that unlocked.)
+function localUnlockAllowed(s, now = Date.now()) {
+  if (weeklyClosed(s)) return false;
+  const st = lock.normalize(s.strict);
+  const m = st.methods || [];
+  if (m.includes('timer') && now < (st.activatedAt || 0) + (st.waitMinutes || 0) * 60000) return false;
+  if (m.includes('schedule') && (st.ranges || []).length && lock.withinOwnSchedule(st, new Date(now))) return false;
+  return true;
+}
+
+// Apply one remote section to `s` (mutated). Returns 'applied' | 'unchanged' | 'refused'.
+function apply(s, section, r) {
+  const before = canon(snapshot(s, section));
+  let refused = false;
+  const locked = lock.isOn(s.strict);
+
+  if (section === 'strict') {
+    const st = lock.normalize(s.strict);
+    const copyConfig = (x) => Object.assign(x, {
+      methods: Array.isArray(r.methods) ? r.methods.map(String) : x.methods,
+      waitMinutes: r.timerMinutes != null ? Math.max(0, Number(r.timerMinutes) || 0) : x.waitMinutes,
+      cooldownSeconds: r.cooldownSeconds != null ? Math.max(0, Number(r.cooldownSeconds) || 0) : x.cooldownSeconds,
+      passwordHash: typeof r.passwordHash === 'string' ? r.passwordHash : x.passwordHash,
+      ranges: Array.isArray(r.ranges) ? cleanRanges(r.ranges) : x.ranges
+    });
+    const remoteOn = !!r.enabled;
+    const remoteAt = Number(r.activatedAt) || 0;
+    if (!st.enabled && remoteOn) {
+      copyConfig(st);
+      st.enabled = true; st.activatedAt = remoteAt || Date.now(); st.cooldownStartedAt = 0;
+    } else if (!st.enabled && !remoteOn) {
+      copyConfig(st);
+    } else if (st.enabled && remoteOn) {
+      // Methods stay frozen while locked; only a LONGER timer is taken.
+      const hasTimer = (st.methods || []).includes('timer') && (r.methods || []).includes('timer');
+      const localEnd = (st.activatedAt || 0) + (st.waitMinutes || 0) * 60000;
+      const remoteEnd = remoteAt + (Number(r.timerMinutes) || 0) * 60000;
+      if (hasTimer && remoteAt && remoteEnd > localEnd) { st.activatedAt = remoteAt; st.waitMinutes = Number(r.timerMinutes) || 0; }
+      else if (hasTimer && remoteEnd < localEnd) refused = true;
+    } else { // on here, off there
+      if (!localUnlockAllowed(s)) refused = true;
+      else { st.enabled = false; st.activatedAt = 0; st.cooldownStartedAt = 0; copyConfig(st); }
+    }
+    if (!refused) s.strict = st;
+  } else if (section === 'weeklyWindow') {
+    if (locked && weeklyClosed(s)) refused = true;
+    else s.weeklyWindow = {
+      enabled: !!r.enabled, day: Math.max(0, Math.min(6, Number(r.day) || 0)),
+      start: r.start || '03:00', minutes: Math.max(1, Number(r.minutes) || 1)
+    };
+  } else if (section === 'adultFilter') {
+    if (!r.enabled && s.adultFilter && locked) refused = true;
+    else s.adultFilter = !!r.enabled;
+  } else if (section === 'desktop') {
+    if (typeof r.strictBrowserEnforcement === 'boolean') {
+      if (locked && !r.strictBrowserEnforcement && s.strictBrowserEnforcement !== false) refused = true;
+      else s.strictBrowserEnforcement = r.strictBrowserEnforcement;
+    }
+    if (r.appFilter) {
+      const cur = s.appFilter || { enabled: false, allowedApps: [] };
+      const next = { enabled: !!r.appFilter.enabled, allowedApps: r.appFilter.allowedApps || [] };
+      // While locked an allow-list may only switch on or shrink (shrinking = stricter).
+      const weaker = (cur.enabled && !next.enabled) ||
+        (next.enabled && next.allowedApps.some(a => !(cur.allowedApps || []).includes(a)) && cur.enabled);
+      if (locked && weaker) refused = true;
+      else s.appFilter = next;
+    }
+  }
+  if (refused) return 'refused';
+  return canon(snapshot(s, section)) === before ? 'unchanged' : 'applied';
+}
+
+// Tracks what we last sent/applied per section, and builds outgoing patches.
+function createTracker() {
+  const lastSent = {};   // section -> canon string
+  const lastSeenAt = {}; // section -> _at handled
+  return {
+    reset() { for (const k of Object.keys(lastSent)) delete lastSent[k]; for (const k of Object.keys(lastSeenAt)) delete lastSeenAt[k]; },
+    // Sections changed locally since last send (plus forced push-backs).
+    buildPatch(s, deviceId, pushBack = []) {
+      const now = Date.now();
+      const patch = {}, sent = {};
+      for (const sec of SECTIONS) {
+        const snap = snapshot(s, sec);
+        const c = canon(snap);
+        if (lastSent[sec] === c && !pushBack.includes(sec)) continue;
+        sent[sec] = c;
+        patch[sec] = Object.assign({}, snap, { _at: now, _by: deviceId || '', _pushback: pushBack.includes(sec) });
+      }
+      return Object.keys(patch).length ? { patch, commit: () => { Object.assign(lastSent, sent); for (const k of Object.keys(sent)) lastSeenAt[k] = now; } } : null;
+    },
+    // Apply a remote row's data to `s` (mutated). Returns { changed, pushBack }.
+    applyRemote(s, data, deviceId) {
+      let changed = false;
+      const pushBack = [];
+      for (const sec of SECTIONS) {
+        const r = data && data[sec];
+        if (!r || typeof r !== 'object') continue;
+        if (r._by && r._by === deviceId) { if (!lastSent[sec]) lastSent[sec] = canon(r); continue; }
+        const at = Number(r._at) || 0;
+        if (at && at <= (lastSeenAt[sec] || 0)) continue;
+        lastSeenAt[sec] = at;
+        let res = 'unchanged';
+        try { res = apply(s, sec, r); } catch (e) {}
+        if (res === 'refused' && !r._pushback) pushBack.push(sec);
+        else lastSent[sec] = canon(snapshot(s, sec));
+        if (res === 'applied') changed = true;
+      }
+      return { changed, pushBack };
+    }
+  };
+}
+
+module.exports = { SECTIONS, snapshot, apply, canon, localUnlockAllowed, createTracker };

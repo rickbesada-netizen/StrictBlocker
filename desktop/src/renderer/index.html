@@ -231,6 +231,12 @@
         <div id="cloudSignedIn" style="display:none">
           <p class="muted">Signed in as <b id="cloudWho"></b>. Blocks sync automatically.
             <button id="cloudSignOut" class="btn-outline small" style="margin-left:8px">Sign out</button></p>
+          <label class="row-between" style="padding:6px 0;cursor:pointer">
+            <span><b>Sync settings &amp; Strict Mode</b><br>
+              <span class="muted">Strict Mode, unlock timer, password, schedule, weekly window, adult filter and
+              browser settings match on every signed-in device (phone too). A locked device is never weakened remotely.</span></span>
+            <input id="cloudSyncSettings" type="checkbox" style="margin-left:12px" />
+          </label>
           <h4 style="margin:10px 0 4px">Your devices</h4>
           <div id="cloudDevices"></div>
           <p class="muted">Use the buttons to arm Strict Mode or lock everything on another device. (Turning Strict
