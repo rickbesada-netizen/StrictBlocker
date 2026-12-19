@@ -350,11 +350,14 @@ async function doEditorSave(){
 // ---- Shared app picker (scroll + tick installed apps) ----
 // Used by the block-list editor and the app allow-list, so neither needs the
 // user to type executable names by hand.
-let picker = { target:null, apps:[], selected:new Set(), manual:[] };
+let picker = { target:null, apps:[], selected:new Set(), manual:[], onSave:null };
 
-function openAppPicker(targetId, title, sub){
+// onSave(list): if given, the button SAVES right away ("Save selected")
+// instead of only filling in the box.
+function openAppPicker(targetId, title, sub, onSave){
   const ta=$(targetId);
-  picker.target=ta;
+  picker.target=ta; picker.onSave=onSave||null;
+  $('appPickerSave').textContent=onSave?'Save selected':'Add selected';
   const lines=ta.value.split('\n').map(s=>s.trim()).filter(Boolean);
   picker.selected=new Set(lines.map(s=>s.toLowerCase()));
   picker.apps=[]; picker.manual=lines;
@@ -416,15 +419,30 @@ $('appPickerNone').onclick=()=>{
 $('appPickerSearch').oninput=()=>{ renderPickerList(); updatePickerCount(); };
 $('appPickerClose').onclick=()=>$('appPicker').classList.add('hidden');
 $('appPicker').onclick=(e)=>{ if(e.target===$('appPicker')) $('appPicker').classList.add('hidden'); };
-$('appPickerSave').onclick=()=>{
+$('appPickerSave').onclick=async()=>{
   const chosen=picker.apps.filter(a=>picker.selected.has(a.exe.toLowerCase())).map(a=>a.exe);
   const merged=[...new Set([...picker.manual, ...chosen])];
-  picker.target.value=merged.join('\n');
+  if(picker.onSave){
+    const btn=$('appPickerSave'); btn.disabled=true;
+    try{
+      const ok=await picker.onSave(merged);
+      if(ok===false) return;                 // refused: keep the picker open
+    } finally { btn.disabled=false; }
+  } else {
+    picker.target.value=merged.join('\n');
+    picker.target.dataset.dirty='1';
+  }
   $('appPicker').classList.add('hidden');
 };
 
 $('pickApps').onclick=()=>openAppPicker('listApps','Choose apps to block','Tick the apps to block in this list. Scroll or search to find them.');
-$('chooseAllowedApps').onclick=()=>openAppPicker('allowedApps','Choose apps to allow','Tick the apps allowed to run. Everything else is closed while the allow-list is on.');
+$('chooseAllowedApps').onclick=()=>openAppPicker('allowedApps','Choose apps to allow','Tick the apps allowed to run. Everything else is closed while the allow-list is on.',
+  async(list)=>{
+    const af=state.appFilter||{};
+    const r=await api.setAppFilter(af.enabled, list);
+    if(r && r.error){ alert(r.error); return false; }
+    state=r; delete $('allowedApps').dataset.dirty; renderFilter(); return true;
+  });
 
 // ---- Unlock-method modal ----
 let ucState=null; // { cfg, onSave }
@@ -633,7 +651,7 @@ function renderFilter(){
 
   const af=state.appFilter||{enabled:false, allowedApps:[]};
   $('appToggle').checked=!!af.enabled;
-  if(document.activeElement!==$('allowedApps')) $('allowedApps').value=(af.allowedApps||[]).join('\n');
+  if(document.activeElement!==$('allowedApps') && !$('allowedApps').dataset.dirty) $('allowedApps').value=(af.allowedApps||[]).join('\n');
   $('appHint').textContent = af.enabled
     ? 'On: only the apps above can run — everything else is closed on sight, including apps running as administrator (keeps working even with the StrictBlocker window closed).'
     : 'Off: apps run normally (only your block lists apply).';
@@ -733,11 +751,12 @@ $('appToggle').onchange=async(e)=>{
   if(r.error){ alert(r.error); e.target.checked=!e.target.checked; } else state=r;
   renderFilter();
 };
+$('allowedApps').addEventListener('input',()=>{ $('allowedApps').dataset.dirty='1'; });
 $('saveAllowedApps').onclick=async()=>{
   const list=$('allowedApps').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const af=state.appFilter||{};
   const r=await api.setAppFilter(af.enabled, list);
-  if(r.error){ alert(r.error); } else { state=r; renderFilter(); }
+  if(r.error){ alert(r.error); } else { state=r; delete $('allowedApps').dataset.dirty; renderFilter(); }
 };
 
 // ---- Strict Mode exceptions (loosening switches) ----
