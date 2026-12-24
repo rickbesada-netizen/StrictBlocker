@@ -1069,6 +1069,7 @@ if (gotLock) app.whenReady().then(() => {
 
     { const s = store.get(); s.consentAccepted = true; store.set(s); }
     const done = [];
+    let lockdownFailed = false;
     if (needSignIn) {
       const sr = await sync.signInWithStick(setup.account);
       done.push(sr.ok ? '✓ Signed in to ' + sr.email : '✗ Sign-in failed: ' + sr.error + ' (sign in from Settings → Account & sync)');
@@ -1078,7 +1079,8 @@ if (gotLock) app.whenReady().then(() => {
       let generated = false;
       if (!pw) { pw = require('crypto').randomBytes(15).toString('base64').replace(/[+/=]/g, 'x'); generated = true; }
       if (!(await waitFor(helperAlive, 60000))) {
-        done.push('✗ Admin lockdown: the protection service isn\'t running yet. Do it later from Settings → Admin lockdown.');
+        lockdownFailed = true;
+        done.push('✗ Admin lockdown: the protection service isn\'t running yet. Unplug the stick and plug it back in in a minute to try again.');
       } else {
         const id = 'ld-' + Date.now();
         const cmd = [{ id, type: 'lockdown', account: setup.adminAccount || 'AppBlockerAdmin', demoteUser: currentUser(), demoteSid: await currentUserSid(), password: pw }];
@@ -1092,19 +1094,26 @@ if (gotLock) app.whenReady().then(() => {
             ? 'New admin password: ' + pw + '  (write it down; it is also under Settings → Admin lockdown → Show, while Strict Mode is off)'
             : 'The admin password is the same as on ' + (setup.from || 'your other PC') + '.') + ' Sign out and back in once to finish.');
         } else {
-          done.push('✗ Admin lockdown didn\'t finish' + (res && res.error ? ': ' + res.error : '') + '. Try again from Settings → Admin lockdown.');
+          lockdownFailed = true;
+          done.push('✗ Admin lockdown didn\'t finish' + (res && (res.err || res.error) ? ': ' + (res.err || res.error) : '') + '. Unplug the stick and plug it back in to try again, or use Settings → Admin lockdown.');
         }
       }
     }
-    // The secrets on the stick are single-use: remove them now.
-    try { fs.unlinkSync(f); } catch (e) {}
+    // The secrets on the stick are single-use: remove them now - except, if
+    // lockdown failed, keep its part (admin password) so re-plugging retries.
+    try {
+      if (lockdownFailed) fs.writeFileSync(f, JSON.stringify(Object.assign({}, setup, { account: null })));
+      else fs.unlinkSync(f);
+    } catch (e) {}
     if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
     await dialog.showMessageBox(win, { type: 'info', title: 'StrictBlocker', message: 'This PC is set up', detail: done.join('\n\n') || 'Settings loaded from the stick.' });
   }
 
   setInterval(async () => {
     if (stickSetupBusy || !usbSync) return;
-    for (const dir of usbSync.sticks()) {
+    const sticks = usbSync.sticks();
+    if (!sticks.length) { askedSticks.clear(); return; }   // unplugged: re-plugging asks again
+    for (const dir of sticks) {
       let setup; try { setup = JSON.parse(fs.readFileSync(path.join(dir, 'setup.json'), 'utf8')); } catch (e) { continue; }
       stickSetupBusy = true;
       try { await runStickSetup(dir, setup); } catch (e) {} finally { stickSetupBusy = false; }
@@ -1140,7 +1149,8 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('admin:lockdown', async (_e, { account, password } = {}) => {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     const s = store.get();
-    if (lock.isOn(s.strict)) return { ok: false, error: 'Turn Strict Mode off before changing admin setup.' };
+    // First-time lockdown only makes things stricter, so it's allowed during a lock.
+    if (lock.isOn(s.strict) && s.adminLockdownDone) return { ok: false, error: 'Turn Strict Mode off before changing admin setup.' };
     const name = (account || 'AppBlockerAdmin').trim();
     const sid = await currentUserSid();
     const id = 'ld-' + Date.now();
