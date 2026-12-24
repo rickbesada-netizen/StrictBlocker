@@ -84,7 +84,7 @@ async function tick(dir, cfg) {
     if (st.enabled) {
       if (!cfg.strictAllowUpdates) throw new Error('updates are locked while Strict Mode is on (turn on "Allow StrictBlocker updates during Strict Mode" while unlocked)');
       const published = Date.parse(info.time || '') || Infinity;
-      if (!(published < (st.activatedAt || 0))) throw new Error('this version was published after you turned Strict Mode on, so it can only be installed once Strict Mode is off');
+      if (cfg.strictCoolingOff && !(published < (st.activatedAt || 0))) throw new Error('this version was published after you turned Strict Mode on, so it can only be installed once Strict Mode is off');
     }
     const exeName = String(info.exe || ('StrictBlocker-Setup-' + info.version + '.exe'));
     if (!/^[\w.\-]+\.exe$/.test(exeName)) throw new Error('bad installer name');

@@ -778,8 +778,9 @@ function renderStrictOptions(){
   if(!$('optAllowUpdates') || !state) return;
   $('optAllowUpdates').checked=!!state.strictAllowUpdates;
   $('optAllowInstallers').checked=!!state.allowListInstallers;
+  if($('optCoolingOff')) $('optCoolingOff').checked=!!state.strictCoolingOff;
 }
-for(const [id,key] of [['optAllowUpdates','strictAllowUpdates'],['optAllowInstallers','allowListInstallers']]){
+for(const [id,key] of [['optAllowUpdates','strictAllowUpdates'],['optAllowInstallers','allowListInstallers'],['optCoolingOff','strictCoolingOff']]){
   if(!$(id)) continue;
   $(id).onchange=async(e)=>{
     const r=await api.setStrictOptions({[key]:e.target.checked});

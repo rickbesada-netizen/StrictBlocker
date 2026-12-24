@@ -107,9 +107,15 @@
           until Strict Mode ends). They can only be switched back <b>on</b> while Strict Mode is off.</p>
         <label class="row-between" style="padding:6px 0;cursor:pointer">
           <span><b>Allow StrictBlocker updates during Strict Mode</b><br>
-            <span class="muted">Only versions published <i>before</i> you turned Strict Mode on, so a version made
-            during the lock waits until it's over.</span></span>
+            <span class="muted">Official StrictBlocker updates install during a lock too (automatically, if automatic
+            updates are on). Uninstalling stays blocked.</span></span>
           <input id="optAllowUpdates" type="checkbox" style="margin-left:12px" />
+        </label>
+        <label class="row-between" style="padding:6px 0 6px 18px;cursor:pointer">
+          <span><b>Cooling-off: only versions published before the lock</b><br>
+            <span class="muted">Stricter: a version made <i>during</i> a lock waits until it's over, so a "bypass" build
+            can't be installed mid-lock. Can be switched on any time, off only while Strict Mode is off.</span></span>
+          <input id="optCoolingOff" type="checkbox" style="margin-left:12px" />
         </label>
         <label class="row-between" style="padding:6px 0;cursor:pointer">
           <span><b>Let installers &amp; updaters through the app allow-list</b><br>

@@ -421,6 +421,11 @@ if (gotLock) app.whenReady().then(() => {
       if (patch[k] && anyLockOn()) return { error: 'Turn Strict Mode off first. Options that loosen it can only be switched on while it\'s off.' };
       s[k] = patch[k];
     }
+    // Cooling-off for updates: stricter, so ON any time, OFF only while unlocked.
+    if (typeof patch.strictCoolingOff === 'boolean' && patch.strictCoolingOff !== !!s.strictCoolingOff) {
+      if (!patch.strictCoolingOff && anyLockOn()) return { error: 'Turn Strict Mode off first. This can only be switched off while it\'s off.' };
+      s.strictCoolingOff = patch.strictCoolingOff;
+    }
     // Stricter switch: ON any time, OFF only while unlocked.
     if (typeof patch.requireExtension === 'boolean' && patch.requireExtension !== !!s.requireExtension) {
       if (!patch.requireExtension && anyLockOn()) return { error: 'Turn Strict Mode off first. This can only be switched off while it\'s off.' };
@@ -907,7 +912,7 @@ if (gotLock) app.whenReady().then(() => {
       let waitReason = '';
       if (lockedNow) {
         if (!sx.strictAllowUpdates) waitReason = 'notAllowed';
-        else if (lock.isOn(sx.strict) && !(Date.parse(data.time || '') < (sx.strict.activatedAt || 0))) waitReason = 'publishedDuringLock';
+        else if (sx.strictCoolingOff && lock.isOn(sx.strict) && !(Date.parse(data.time || '') < (sx.strict.activatedAt || 0))) waitReason = 'publishedDuringLock';
         else if (!helperUp()) waitReason = 'noService';
       }
       return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: !!waitReason, waitReason };
@@ -980,7 +985,7 @@ if (gotLock) app.whenReady().then(() => {
       if (latest <= (Number(currentBuildInfo().build) || 0)) return;
       if (anyLockOn()) {
         if (!s.strictAllowUpdates) return;
-        if (lock.isOn(s.strict) && !(Date.parse(data.time || '') < (s.strict.activatedAt || 0))) return;
+        if (s.strictCoolingOff && lock.isOn(s.strict) && !(Date.parse(data.time || '') < (s.strict.activatedAt || 0))) return;
       }
       if (autoTried[latest] && Date.now() - autoTried[latest] < 30 * 60000) return;   // just tried
       const st = readAdminJson('update-status.json');

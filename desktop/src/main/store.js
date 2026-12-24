@@ -51,7 +51,10 @@ function defaults() {
     // Close ANY browser where the extension isn't running (all the time). Off by
     // default: until the extension is published it can't install anywhere.
     requireExtension: false,
-    autoUpdate: true,               // install new versions automatically (Settings > Updates)
+    autoUpdate: true,
+    // Optional cooling-off: during a lock, only install versions published
+    // BEFORE the lock started. Off by default.
+    strictCoolingOff: false,               // install new versions automatically (Settings > Updates)
     // The single weekly window when Strict Mode / a frozen account can be turned
     // off. Everything is locked the rest of the week. Minimum 1 minute.
     weeklyWindow: { enabled: false, day: 0, start: '03:00', minutes: 1 },
