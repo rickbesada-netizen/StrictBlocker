@@ -15,8 +15,20 @@ object VirtualBrowserGuard {
         // supported browsers website blocking already covers.
         if (BrowserUrlReader.isSupportedBrowser(pkg)) return null
 
+        // Trickster is fine while every page in it is checked by StrictBlocker.
+        if (TricksterLink.isLinked(context, pkg)) return null
+        if (pkg == TricksterLink.TRICKSTER_3) return BlockDecision(
+            title = "Trickster isn't connected",
+            subtitle = "Update Trickster, then open it once while Strict Mode is off. " +
+                "After that it stays allowed, with your blocks working inside it."
+        )
+
         val isLoophole =
             VirtualBrowserBlocklist.contains(pkg) ||
+                // Ships its own browser engine or an app-cloner sandbox, whatever
+                // it's called and however it registers (anti-detect browsers,
+                // renamed browsers, "dual space" apps, virtual phones).
+                BrowserEngineDetector.detect(context, pkg) != null ||
                 // ANY browser we can't read/verify is a bypass risk while this
                 // option is on - including obscure / store-downloaded browsers
                 // discovered dynamically, not just ones in our static lists.

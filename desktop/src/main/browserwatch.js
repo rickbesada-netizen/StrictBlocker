@@ -13,6 +13,8 @@
 // tick. See README.
 const apps = require('./apps');
 const extserver = require('./extserver');
+const browserdetect = require('./browserdetect');
+const tricksterlink = require('./tricksterlink');
 const { listActive } = require('../shared/schedule');
 
 // The extension heartbeats every ~30s (alarm wakes the worker even when idle),
@@ -98,6 +100,28 @@ const VIRTUAL_BROWSERS = process.platform === 'win32'
       'Mullvad Browser', 'Epic', 'Maxthon', 'Pale Moon', 'Basilisk'
     ];
 
+// Virtual machines and Android emulators: each runs a whole second computer or
+// phone with its own browser that nothing here can see into. Closed whenever web
+// blocking is active, like the virtual browsers.
+const VIRTUAL_MACHINES = process.platform === 'win32'
+  ? [
+      'virtualbox.exe', 'virtualboxvm.exe', 'vboxheadless.exe', 'vboxsds.exe',   // VirtualBox
+      'vmware.exe', 'vmplayer.exe', 'vmware-vmx.exe',                            // VMware
+      'windowssandbox.exe', 'windowssandboxclient.exe', 'windowssandboxremotesession.exe', // Windows Sandbox
+      'vmconnect.exe',                                                           // Hyper-V
+      'qemu-system-x86_64.exe', 'qemu-system-aarch64.exe', 'qemu-system-i386.exe', // QEMU, Android Studio emulator
+      'hd-player.exe', 'bluestacks.exe', 'bluestacksappplayer.exe',              // BlueStacks
+      'nox.exe', 'noxvmhandle.exe',                                              // Nox
+      'dnplayer.exe', 'ldplayer.exe',                                            // LDPlayer
+      'memu.exe', 'memuheadless.exe',                                            // MEmu
+      'mumuplayer.exe', 'mumuvmmheadless.exe'                                    // MuMu
+    ]
+  : [
+      'VirtualBox VM', 'VirtualBoxVM', 'VBoxHeadless', 'vmware-vmx', 'VMware Fusion',
+      'prl_vm_app', 'Parallels Desktop', 'UTM', 'qemu-system-x86_64', 'qemu-system-aarch64',
+      'BlueStacks'
+    ];
+
 // Web blocking is "active" (so browsers can bypass and must be watched) when the
 // allow-list is on, OR any currently-active block list has websites.
 function enforcementActive(cfg) {
@@ -145,6 +169,18 @@ async function tick(store) {
     if (isRunning(b)) apps.killByName(b);
   }
 
+  // Virtual machines / Android emulators: a second computer or phone with its own browser.
+  for (const v of VIRTUAL_MACHINES) {
+    if (isRunning(v)) apps.killByName(v);
+  }
+
+  // Browsers we've never heard of, or known ones renamed: found by the engine
+  // inside them rather than their name, and closed like the virtual browsers.
+  try {
+    const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER];
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name);
+  } catch { /* detection is best-effort; the name lists above still apply */ }
+
   // Can the extension tell us WHICH browser it's in? Older/published builds send
   // untagged heartbeats, so we only have the global "is any extension alive" signal.
   // In that case we must NOT single out a browser for closing (we'd close one that
@@ -166,7 +202,9 @@ async function tick(store) {
     }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
     const grace = seenFreshIds.has(id) ? QUICK_GRACE_MS : GRACE_MS;
-    if (now - firstSeen.get(b) >= grace) apps.killByName(b);
+    if (now - firstSeen.get(b) < grace) continue;
+    if (id === 'firefox' && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's own windows
+    apps.killByName(b);
   }
 
   // Trickster: same rule as Chrome, via its self-reported 'trickster' beats.
@@ -187,7 +225,7 @@ async function tick(store) {
 // the companion extension, plus anti-detect / portable browsers. Lower-cased
 // tokens, for matching against the running-process list.
 function closableBrowserNames() {
-  return [...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS].map(s => s.toLowerCase());
+  return [...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...VIRTUAL_MACHINES].map(s => s.toLowerCase());
 }
 
 module.exports = { start, stop, closableBrowserNames };

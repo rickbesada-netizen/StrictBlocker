@@ -37,6 +37,7 @@ object BlockListStore {
             }
         }
         cache = lists
+        AppVersions.remember(context, lists)
         return lists
     }
 
@@ -75,6 +76,7 @@ object BlockListStore {
         lists.forEach { arr.put(it.toJson()) }
         prefs(context).edit().putString(KEY_LISTS, arr.toString()).apply()
         cache = lists
+        AppVersions.remember(context, lists)
         // Sync up to any other signed-in devices (no-op when not signed in).
         CloudSync.pushLists()
     }

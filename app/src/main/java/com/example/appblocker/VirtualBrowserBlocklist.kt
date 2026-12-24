@@ -32,6 +32,7 @@ object VirtualBrowserBlocklist {
         "com.vphone.launcher",
         "com.redfinger.fosapp",
         "win.lioil.vbox", "win.lioil.vbox.pro",
+        "com.lody.virtual", "io.va.exposed", "com.limbo.emu.main",
         // Anti-detect / privacy / "hidden" browsers
         "org.torproject.torbrowser", "org.torproject.torbrowser_alpha",
         "com.cloudmosa.puffinFree", "com.cloudmosa.puffinIncognito",

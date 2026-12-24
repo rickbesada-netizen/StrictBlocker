@@ -501,7 +501,6 @@ class StrictModeFragment : Fragment() {
         if (StrictOptionsStore.isDisableUninstall(context)) locked.add("Uninstalling")
         if (StrictOptionsStore.isBlockDeviceSettings(context)) locked.add("Device settings")
         if (StrictOptionsStore.isBlockReinstalledApps(context)) locked.add("Reinstall bypass")
-        if (StrictOptionsStore.isLockUpdates(context)) locked.add("App updates")
         locked.add("Pausing blocking")
 
         view.findViewById<TextView>(R.id.lockedItemsText).text =

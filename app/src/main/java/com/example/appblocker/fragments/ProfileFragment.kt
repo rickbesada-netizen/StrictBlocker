@@ -28,6 +28,7 @@ import com.example.appblocker.R
 import com.example.appblocker.AppCloser
 import com.example.appblocker.SplitLauncherActivity
 import com.example.appblocker.StrictModeStore
+import com.example.appblocker.StrictOptionsStore
 import com.example.appblocker.Updater
 import com.example.appblocker.cloud.CloudSync
 import com.example.appblocker.cloud.DeviceRow
@@ -228,9 +229,10 @@ class ProfileFragment : Fragment() {
             when {
                 r == null -> if (manual) status.text = "Couldn't check for updates (no internet?)."
                 r.available -> {
-                    val locked = com.example.appblocker.StrictOptionsStore.updatesLockedNow(requireContext())
+                    val locked = StrictModeStore.isActive(requireContext()) &&
+                        !StrictOptionsStore.isAllowSelfUpdate(requireContext())
                     status.text = if (locked)
-                        "🔔 Update available — updates are locked until Strict Mode ends."
+                        "🔔 Update available — turn off Strict Mode to install it."
                     else "🔔 Update available. Tap Update now."
                     btn.text = "Update now"
                     btn.setOnClickListener { downloadAndInstall(view) }
@@ -249,8 +251,9 @@ class ProfileFragment : Fragment() {
         val status = view.findViewById<TextView>(R.id.updateStatus)
         // Updates are locked while Strict Mode is on - you must turn Strict Mode
         // off to update. This stops a weaker build being swapped in mid-lock.
-        if (com.example.appblocker.StrictOptionsStore.updatesLockedNow(context)) {
-            status.text = "Updates are locked until Strict Mode ends (Advanced options → Lock StrictBlocker updates)."
+        if (StrictModeStore.isActive(context) && !StrictOptionsStore.isAllowSelfUpdate(context)) {
+            status.text = "Updates are locked while Strict Mode is on. Turn Strict Mode off to update " +
+                "(or, while it's off, switch on \"Allow StrictBlocker updates during Strict Mode\" in Strict Mode options)."
             return
         }
         // Android needs "install unknown apps" allowed for StrictBlocker first.
@@ -268,6 +271,7 @@ class ProfileFragment : Fragment() {
             if (apk == null) { status.text = "Download failed — try again."; return@launch }
             downloadedUpdate = apk
             status.text = "Opening installer — tap Install."
+            StrictOptionsStore.markSelfUpdateStarted(context)
             runCatching { Updater.install(context, apk) }
                 .onFailure { status.text = "Couldn't open the installer." }
         }

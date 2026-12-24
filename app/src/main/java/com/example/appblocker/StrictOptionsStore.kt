@@ -16,9 +16,8 @@ object StrictOptionsStore {
     private const val KEY_BLOCK_RECENT_APPS = "opt_block_recent_apps" // UI only, not enforced
     private const val KEY_BLOCK_SPLIT_SCREEN = "opt_block_split_screen" // UI only, not enforced
     private const val KEY_BLOCK_REINSTALLED_APPS = "opt_block_reinstalled_apps"
-    // Off by default: StrictBlocker can UPDATE itself during Strict Mode (only
-    // uninstalling stays blocked). On: no updates at all until Strict Mode ends.
-    private const val KEY_LOCK_UPDATES = "opt_lock_updates"
+    private const val KEY_ALLOW_SELF_UPDATE = "opt_allow_self_update_in_strict"
+    private const val KEY_SELF_UPDATE_AT = "self_update_started_at"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,14 +42,23 @@ object StrictOptionsStore {
     fun setBlockSplitScreen(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(KEY_BLOCK_SPLIT_SCREEN, value).apply()
 
-    fun isLockUpdates(context: Context) = prefs(context).getBoolean(KEY_LOCK_UPDATES, false)
-    fun setLockUpdates(context: Context, value: Boolean) =
-        prefs(context).edit().putBoolean(KEY_LOCK_UPDATES, value).apply()
-
-    /** True when an update of StrictBlocker itself must be refused right now. */
-    fun updatesLockedNow(context: Context) = StrictModeStore.isActive(context) && isLockUpdates(context)
-
     fun isBlockReinstalledApps(context: Context) = prefs(context).getBoolean(KEY_BLOCK_REINSTALLED_APPS, true)
     fun setBlockReinstalledApps(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(KEY_BLOCK_REINSTALLED_APPS, value).apply()
+
+    // OPT-IN loosening: let StrictBlocker's own in-app updater install official
+    // updates while Strict Mode is on (Strict Mode stays on through the update).
+    // Off by default. Can only be switched ON while Strict Mode is off.
+    fun isAllowSelfUpdate(context: Context) = prefs(context).getBoolean(KEY_ALLOW_SELF_UPDATE, false)
+    fun setAllowSelfUpdate(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(KEY_ALLOW_SELF_UPDATE, value).apply()
+
+    // The installer screen is only let through for a short time after the in-app
+    // updater itself opened it - never for an APK opened from anywhere else.
+    fun markSelfUpdateStarted(context: Context) =
+        prefs(context).edit().putLong(KEY_SELF_UPDATE_AT, System.currentTimeMillis()).apply()
+    fun selfUpdateInProgress(context: Context): Boolean {
+        val at = prefs(context).getLong(KEY_SELF_UPDATE_AT, 0L)
+        return isAllowSelfUpdate(context) && at > 0 && System.currentTimeMillis() - at in 0..(3 * 60 * 1000L)
+    }
 }
