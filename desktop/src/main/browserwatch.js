@@ -130,6 +130,28 @@ function enforcementActive(cfg) {
   return (cfg.lists || []).some(l => listActive(l) && (l.websites || []).length > 0);
 }
 
+// Adult filter = family-safe DNS set through browser policies, which only
+// Chrome, Edge, Brave and Firefox honour. Every OTHER browser would skip the
+// filter, so while the adult filter is on they're closed on sight - whether or
+// not the companion extension is installed. (VMs/emulators are left alone
+// here: they're dev tools, and the web allow-list already covers them.)
+const DNS_UNCOVERED = process.platform === 'win32'
+  ? ['opera.exe', 'opera_gx.exe', 'vivaldi.exe', 'chromium.exe']
+  : ['Opera', 'Vivaldi', 'Chromium', 'Safari'];
+
+async function adultSweep() {
+  let running;
+  try { running = await apps.listProcesses(); } catch { return; }
+  const isRunning = (name) => running.includes(String(name).toLowerCase());
+  for (const b of [...DNS_UNCOVERED, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS]) {
+    if (isRunning(b)) apps.killByName(b);
+  }
+  try {
+    const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER, ...DNS_UNCOVERED];
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name);
+  } catch {}
+}
+
 const firstSeen = new Map(); // browser name -> first time we saw it running while protected-but-stale
 
 let timer = null;
@@ -147,7 +169,13 @@ function stop() {
 
 async function tick(store) {
   const cfg = store.get();
-  if (!enforcementActive(cfg)) { firstSeen.clear(); return; }
+  if (!enforcementActive(cfg)) {
+    firstSeen.clear();
+    if (cfg.adultFilter && cfg.strictBrowserEnforcement !== false) await adultSweep();
+    return;
+  }
+  // Web filter on AND adult filter on: also close what the DNS can't cover.
+  if (cfg.adultFilter) await adultSweep();
   // Don't close anything until the extension has connected at least once -
   // otherwise, if auto-install is blocked by the browser, you'd be trapped in a
   // loop with no way to load it. Once it's proven to work here, enforce hard.
