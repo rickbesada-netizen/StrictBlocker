@@ -759,6 +759,19 @@ $('saveAllowedApps').onclick=async()=>{
   if(r.error){ alert(r.error); } else { state=r; delete $('allowedApps').dataset.dirty; renderFilter(); }
 };
 
+// ---- Automatic updates ----
+if($('autoUpdateToggle')){
+  $('autoUpdateToggle').onchange=async(e)=>{ await api.setAutoUpdate(e.target.checked); };
+  // Show background (automatic) updates as they happen.
+  setInterval(async()=>{
+    if(state) $('autoUpdateToggle').checked = state.autoUpdate !== false;
+    let st=null; try{ st=await api.updateStatus(); }catch{}
+    if(!st || Date.now()-(st.t||0) > 10*60000) return;
+    if(st.state==='downloading') $('updateHint').textContent='⬇ Downloading the new version…';
+    else if(st.state==='installing') $('updateHint').textContent='Installing the new version… StrictBlocker will close and reopen by itself.';
+  },3000);
+}
+
 // ---- Strict Mode exceptions (loosening switches) ----
 function renderStrictOptions(){
   if($('requireExtToggle') && state) $('requireExtToggle').checked=!!state.requireExtension;

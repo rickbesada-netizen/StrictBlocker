@@ -914,7 +914,14 @@ if (gotLock) app.whenReady().then(() => {
     // (admin lockdown) - updating is allowed, only uninstalling is blocked.
     const hb = readAdminJson('helper-alive.json');
     if (anyLockOn() && !store.get().strictAllowUpdates) return { error: 'Updates are locked while Strict Mode is on. (You can allow them in the Strict Mode tab while it\'s off.)' };
-    if (hb && hb.t && Date.now() - hb.t < 15000) {
+    if (hb && hb.t && Date.now() - hb.t < 15000) return startHelperUpdate();
+    return installWithInstaller();
+  });
+
+  // Ask the protection service (SYSTEM) to download + silently install the
+  // official update; a small watcher reopens StrictBlocker afterwards.
+  function startHelperUpdate() {
+    {
       const id = 'up-' + Date.now();
       fs.writeFileSync(adminFile('update-request.json'), JSON.stringify({ id, t: Date.now() }));
       // Reopen StrictBlocker in this account once the new version is in (the
@@ -928,6 +935,9 @@ if (gotLock) app.whenReady().then(() => {
       try { require('child_process').spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch (e) {}
       return { ok: true, viaHelper: true, id };
     }
+  }
+
+  async function installWithInstaller() {
     // No protection service: the normal installer (asks for admin rights).
     if (anyLockOn()) return { error: 'Turn Strict Mode off first (Strict Mode tab), then update.' };
     try {
@@ -942,7 +952,37 @@ if (gotLock) app.whenReady().then(() => {
       setTimeout(() => app.quit(), 1500);   // quit so it can replace the files
       return { ok: true };
     } catch (e) { return { error: String(e.message || e) }; }
-  });
+  }
+
+  // ----- Automatic updates (Settings > Updates, on by default) -----
+  // Checks every 30 minutes (first check ~1 minute after start) and installs a
+  // newer build silently through the protection service - no installer
+  // windows, no admin password. Obeys the Strict Mode rules: during a lock it
+  // only installs if "Allow StrictBlocker updates during Strict Mode" is on and
+  // the build was published before the lock started.
+  const autoTried = {};
+  async function autoUpdateTick() {
+    try {
+      if (process.platform !== 'win32') return;
+      const s = store.get();
+      if (s.autoUpdate === false || !helperUp()) return;
+      const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
+      const latest = Number(data.build) || 0;
+      if (latest <= (Number(currentBuildInfo().build) || 0)) return;
+      if (anyLockOn()) {
+        if (!s.strictAllowUpdates) return;
+        if (lock.isOn(s.strict) && !(Date.parse(data.time || '') < (s.strict.activatedAt || 0))) return;
+      }
+      if (autoTried[latest] && Date.now() - autoTried[latest] < 30 * 60000) return;   // just tried
+      const st = readAdminJson('update-status.json');
+      if (st && (st.state === 'downloading' || st.state === 'installing') && Date.now() - (st.t || 0) < 10 * 60000) return;
+      autoTried[latest] = Date.now();
+      startHelperUpdate();
+    } catch (e) {}
+  }
+  setTimeout(autoUpdateTick, 60 * 1000);
+  setInterval(autoUpdateTick, 30 * 60 * 1000);
+  ipcMain.handle('update:auto', (_e, on) => { const s = store.get(); s.autoUpdate = !!on; store.set(s); if (on) autoUpdateTick(); return !!on; });
 
   // ----- Admin lockdown (Option A) -----
   // The SYSTEM helper creates a sealed Administrator account, drops the daily

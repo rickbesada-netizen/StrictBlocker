@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   updateStatus: () => ipcRenderer.invoke('update:status'),
+  setAutoUpdate: (on) => ipcRenderer.invoke('update:auto', on),
 
   setStartup: (on) => ipcRenderer.invoke('settings:startup', on),
   setEnforcement: (on) => ipcRenderer.invoke('settings:enforcement', on),
