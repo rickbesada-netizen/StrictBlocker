@@ -15,6 +15,21 @@
 ; uninstall script for an update-safe one. customInstall restarts the service.
 ; ---------------------------------------------------------------------------
 !macro customCheckAppRunning
+  ; Checked FIRST, before stopping anything, so a locked PC is left untouched.
+  ${If} ${FileExists} "$INSTDIR\resources\app\src\helper\is-locked.ps1"
+    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\src\helper\is-locked.ps1"'
+    Pop $R7
+    ; Strict Mode is on: StrictBlocker's folder is locked against changes, so a
+    ; hand-run installer can't write to it (it used to fail with "Error opening
+    ; file for writing"). Say so clearly and stop BEFORE touching anything.
+    ; The silent install started by StrictBlocker's own service ("Update now")
+    ; runs as SYSTEM, which may write there, so it carries on.
+    ${If} $R7 == "1"
+    ${AndIfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONINFORMATION "StrictBlocker is in Strict Mode, so its program folder is locked and this installer can't update it.$\r$\n$\r$\nOpen StrictBlocker > Settings > Updates and click Update now instead (works during Strict Mode if 'Allow StrictBlocker updates during Strict Mode' is on), or run this installer again after Strict Mode ends.$\r$\n$\r$\nNothing has been changed."
+      Quit
+    ${EndIf}
+  ${EndIf}
   DetailPrint "Stopping StrictBlocker and its protection service..."
   nsExec::Exec 'schtasks /End /TN AppBlockerHelper'
   nsExec::Exec 'schtasks /Change /TN AppBlockerHelper /DISABLE'
