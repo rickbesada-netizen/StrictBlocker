@@ -761,6 +761,7 @@ $('saveAllowedApps').onclick=async()=>{
 
 // ---- Strict Mode exceptions (loosening switches) ----
 function renderStrictOptions(){
+  if($('requireExtToggle') && state) $('requireExtToggle').checked=!!state.requireExtension;
   if(!$('optAllowUpdates') || !state) return;
   $('optAllowUpdates').checked=!!state.strictAllowUpdates;
   $('optAllowInstallers').checked=!!state.allowListInstallers;
@@ -773,6 +774,13 @@ for(const [id,key] of [['optAllowUpdates','strictAllowUpdates'],['optAllowInstal
     state=r; renderStrictOptions(); doCheckUpdate(true);
   };
 }
+if($('requireExtToggle')) $('requireExtToggle').onchange=async(e)=>{
+  if(e.target.checked && !(state && state.extEverConnected) &&
+     !confirm('The extension has never connected on this PC, so EVERY browser will be closed until it does. Turn this on anyway?')){ e.target.checked=false; return; }
+  const r=await api.setStrictOptions({requireExtension:e.target.checked});
+  if(r && r.error){ alert(r.error); e.target.checked=!e.target.checked; return; }
+  state=r; renderStrictOptions();
+};
 setInterval(renderStrictOptions,3000);
 
 // ---- Updates ----

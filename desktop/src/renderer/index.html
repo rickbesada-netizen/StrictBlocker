@@ -329,6 +329,14 @@
             browser. This switch is the only way to remove it — and it's locked while any Strict Mode / lock is on.</small></span>
           <input id="extEnabledToggle" type="checkbox" />
         </label>
+        <label class="switch-row" style="margin-top:12px">
+          <span>Require the StrictBlocker extension in every browser<br>
+            <small class="muted">Any browser (Chrome, Edge, Brave, Firefox included) where the extension isn't running
+            within about 2 minutes of opening is closed - all the time, not just while website blocking is on.
+            <b>Leave this off until the line above says the extension is connected:</b> until it's published it can't
+            install, so every browser would be closed. Can be switched on any time, and off only while Strict Mode is off.</small></span>
+          <input id="requireExtToggle" type="checkbox" />
+        </label>
         <p id="extEnabledHint" class="muted"></p>
         <p class="muted">Websites are blocked <b>inside the browser</b> by the StrictBlocker extension (encrypted DNS makes
           the hosts file alone unreliable). Once you publish it to the Chrome Web Store and Firefox Add-ons, it

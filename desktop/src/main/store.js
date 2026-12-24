@@ -48,6 +48,9 @@ function defaults() {
     // Mode is off; can be turned off any time.
     strictAllowUpdates: true,       // StrictBlocker updates may install during Strict Mode
     allowListInstallers: true,      // installers/updaters get through the app allow-list
+    // Close ANY browser where the extension isn't running (all the time). Off by
+    // default: until the extension is published it can't install anywhere.
+    requireExtension: false,
     // The single weekly window when Strict Mode / a frozen account can be turned
     // off. Everything is locked the rest of the week. Minimum 1 minute.
     weeklyWindow: { enabled: false, day: 0, start: '03:00', minutes: 1 },

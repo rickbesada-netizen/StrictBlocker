@@ -411,6 +411,11 @@ if (gotLock) app.whenReady().then(() => {
       if (patch[k] && anyLockOn()) return { error: 'Turn Strict Mode off first. Options that loosen it can only be switched on while it\'s off.' };
       s[k] = patch[k];
     }
+    // Stricter switch: ON any time, OFF only while unlocked.
+    if (typeof patch.requireExtension === 'boolean' && patch.requireExtension !== !!s.requireExtension) {
+      if (!patch.requireExtension && anyLockOn()) return { error: 'Turn Strict Mode off first. This can only be switched off while it\'s off.' };
+      s.requireExtension = patch.requireExtension;
+    }
     store.set(s); try { engine.tick(); } catch (e) {}
     return { ...store.get() };
   });

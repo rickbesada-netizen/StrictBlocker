@@ -169,7 +169,11 @@ function stop() {
 
 async function tick(store) {
   const cfg = store.get();
-  if (!enforcementActive(cfg)) {
+  // "Require the StrictBlocker extension in every browser": enforce all the
+  // time (not only while website blocking is on), and don't wait for the
+  // extension to have connected once - a browser that can't run it is closed.
+  const requireExt = !!cfg.requireExtension;
+  if (!enforcementActive(cfg) && !requireExt) {
     firstSeen.clear();
     if (cfg.adultFilter && cfg.strictBrowserEnforcement !== false) await adultSweep();
     return;
@@ -179,7 +183,7 @@ async function tick(store) {
   // Don't close anything until the extension has connected at least once -
   // otherwise, if auto-install is blocked by the browser, you'd be trapped in a
   // loop with no way to load it. Once it's proven to work here, enforce hard.
-  if (!cfg.extEverConnected) { firstSeen.clear(); return; }
+  if (!cfg.extEverConnected && !requireExt) { firstSeen.clear(); return; }
 
   let running;
   try { running = await apps.listProcesses(); } catch { return; }
@@ -198,7 +202,9 @@ async function tick(store) {
   }
 
   // Virtual machines / Android emulators: a second computer or phone with its own browser.
-  for (const v of VIRTUAL_MACHINES) {
+  // (Only while website blocking is on - not for "require extension" alone,
+  // which shouldn't close dev tools like the Android emulator.)
+  if (enforcementActive(cfg)) for (const v of VIRTUAL_MACHINES) {
     if (isRunning(v)) apps.killByName(v);
   }
 
