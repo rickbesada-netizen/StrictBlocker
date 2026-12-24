@@ -969,7 +969,7 @@ if (gotLock) app.whenReady().then(() => {
   }
 
   // ----- Automatic updates (Settings > Updates, on by default) -----
-  // Checks every 30 minutes (first check ~1 minute after start) and installs a
+  // Checks every 3 minutes (first check 10 seconds after start) and installs a
   // newer build silently through the protection service - no installer
   // windows, no admin password. Obeys the Strict Mode rules: during a lock it
   // only installs if "Allow StrictBlocker updates during Strict Mode" is on and
@@ -987,15 +987,15 @@ if (gotLock) app.whenReady().then(() => {
         if (!s.strictAllowUpdates) return;
         if (s.strictCoolingOff && lock.isOn(s.strict) && !(Date.parse(data.time || '') < (s.strict.activatedAt || 0))) return;
       }
-      if (autoTried[latest] && Date.now() - autoTried[latest] < 30 * 60000) return;   // just tried
+      if (autoTried[latest] && Date.now() - autoTried[latest] < 10 * 60000) return;   // just tried (retry after 10 min)
       const st = readAdminJson('update-status.json');
       if (st && (st.state === 'downloading' || st.state === 'installing') && Date.now() - (st.t || 0) < 10 * 60000) return;
       autoTried[latest] = Date.now();
       startHelperUpdate();
     } catch (e) {}
   }
-  setTimeout(autoUpdateTick, 60 * 1000);
-  setInterval(autoUpdateTick, 30 * 60 * 1000);
+  setTimeout(autoUpdateTick, 10 * 1000);
+  setInterval(autoUpdateTick, 3 * 60 * 1000);   // tiny version.json check
   ipcMain.handle('update:auto', (_e, on) => { const s = store.get(); s.autoUpdate = !!on; store.set(s); if (on) autoUpdateTick(); return !!on; });
 
   // ----- Admin lockdown (Option A) -----
