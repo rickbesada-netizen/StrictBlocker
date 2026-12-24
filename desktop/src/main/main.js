@@ -84,8 +84,53 @@ function syncableConfig(s) {
   };
 }
 
+// Merge block lists / web filter from another PC into settings object `s`.
+// mode: 'replace' (take theirs), 'union' (keep ours + take/add theirs: first
+// sync) or 'stricter' (locked: only changes that add blocking).
+function mergeListsInto(s, data, mode) {
+  const remote = data.lists || [];
+  const fresh = (rl, o = {}) => ({
+    id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+    exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
+    enabled: (o.enabled !== undefined) ? o.enabled : true, strict: lock.normalize(o.strict)
+  });
+  const byId = new Map((s.lists || []).map(l => [l.id, l]));
+  if (mode === 'stricter') {
+    const merged = (s.lists || []).map(l => {
+      const rl = remote.find(x => x.id === l.id);
+      if (!rl) return l;
+      const cand = Object.assign({}, l, { name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [] });
+      return weakens(l, cand) ? l : cand;
+    });
+    for (const rl of remote) if (!byId.has(rl.id)) merged.push(fresh(rl));
+    s.lists = merged;
+    if (data.adultFilter === true) s.adultFilter = true;
+    const wf = s.webFilter || {};
+    if (data.webFilter && data.webFilter.enabled && !wf.enabled) s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };
+    else if (data.webFilter && wf.enabled && data.webFilter.enabled)
+      s.webFilter = { enabled: true, allowedSites: (wf.allowedSites || []).filter(x => (data.webFilter.allowedSites || []).includes(x)) };
+    return;
+  }
+  const taken = remote.map(rl => fresh(rl, byId.get(rl.id)));
+  if (mode === 'union') {
+    const ids = new Set(remote.map(r => r.id));
+    s.lists = [...(s.lists || []).filter(l => !ids.has(l.id)), ...taken];
+    if (data.adultFilter === true) s.adultFilter = true;
+    if (data.webFilter && data.webFilter.enabled && !(s.webFilter || {}).enabled) s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };
+    return;
+  }
+  s.lists = taken;
+  if (typeof data.adultFilter === 'boolean') s.adultFilter = data.adultFilter;
+  if (data.webFilter) s.webFilter = { enabled: !!data.webFilter.enabled, allowedSites: data.webFilter.allowedSites || [] };
+}
+let newListsSeen = false;   // account has the per-platform "desktopLists" slot
+
 function applyRemoteConfig(data) {
   if (!data) return;
+  // The old shared "configs" row (phones and PCs overwrote each other there)
+  // is ignored once the account has the per-platform list slot.
+  if (newListsSeen && store.get().syncSettings !== false) return;
   // Only apply block lists written by another DESKTOP (ignore the phone's
   // different list shape so it can't mangle desktop lists).
   if (data.source && data.source !== 'desktop') return;
@@ -151,6 +196,11 @@ let exportAdminPw = () => '';   // set once the admin helpers are defined
 
 // ---- Settings + Strict Mode sync (shared with the phone) ----
 const settingsTracker = settingsSync.createTracker();
+settingsSync.setListsHooks({
+  snapshot: (s) => { const c = syncableConfig(s); delete c.source; return c; },
+  merge: mergeListsInto,
+  anyLock: () => anyLockOn()
+});
 let settingsPushing = false;
 
 async function pushSettings(pushBack = []) {
@@ -164,6 +214,7 @@ async function pushSettings(pushBack = []) {
 
 function applyRemoteSettings(data) {
   if (!data || store.get().syncSettings === false) return;
+  if (data.desktopLists) newListsSeen = true;
   const s = store.get();
   const { changed, pushBack } = settingsTracker.applyRemote(s, data, sync.getDeviceId());
   if (changed) {
@@ -754,6 +805,21 @@ if (gotLock) app.whenReady().then(() => {
   });
   ipcMain.handle('usb:syncNow', () => { try { usbSync.syncNow(); } catch (e) {} return usbSync.status(); });
   ipcMain.handle('usb:enabled', (_e, on) => { const s = store.get(); s.usbSyncEnabled = !!on; store.set(s); return usbSync.status(); });
+  // "Send this PC's blocks & Strict Mode to my account" / "Get them from my account".
+  ipcMain.handle('cloud:sendNow', async () => {
+    if (!sync.isSignedIn()) return { error: 'Sign in first.' };
+    { const s = store.get(); if (s.syncSettings === false) { s.syncSettings = true; store.set(s); } }
+    settingsTracker.reset();
+    await pushSettings([...settingsSync.SECTIONS]);
+    return { ok: true };
+  });
+  ipcMain.handle('cloud:getNow', async () => {
+    if (!sync.isSignedIn()) return { error: 'Sign in first.' };
+    { const s = store.get(); if (s.syncSettings === false) { s.syncSettings = true; store.set(s); } }
+    settingsTracker.reset();
+    await sync.pullSettings();
+    return { ok: true };
+  });
   ipcMain.handle('cloud:syncSettings', async (_e, on) => {
     const s = store.get(); s.syncSettings = !!on; store.set(s);
     settingsTracker.reset();

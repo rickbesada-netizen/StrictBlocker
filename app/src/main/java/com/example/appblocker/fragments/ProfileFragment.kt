@@ -335,6 +335,23 @@ class ProfileFragment : Fragment() {
         syncSwitch.isChecked = CloudSync.settingsSyncEnabled
         syncSwitch.setOnCheckedChangeListener { _, on -> CloudSync.settingsSyncEnabled = on }
         syncRow.visibility = if (CloudSync.isSignedIn) View.VISIBLE else View.GONE
+        val nowRow = view.findViewById<View>(R.id.syncNowRow)
+        val nowStatus = view.findViewById<TextView>(R.id.syncNowStatus)
+        nowRow.visibility = if (CloudSync.isSignedIn) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.syncSendNowBtn).setOnClickListener {
+            nowStatus.text = "Sending…"
+            lifecycleScope.launch {
+                val ok = CloudSync.sendEverythingNow()
+                nowStatus.text = if (ok) "✓ Sent. Your other signed-in devices pick it up within a few seconds (a locked device only takes stricter changes)." else "Sign in first."
+            }
+        }
+        view.findViewById<View>(R.id.syncGetNowBtn).setOnClickListener {
+            nowStatus.text = "Getting…"
+            lifecycleScope.launch {
+                val ok = CloudSync.getEverythingNow()
+                nowStatus.text = if (ok) "✓ Up to date with your account." else "Sign in first."
+            }
+        }
 
         if (CloudSync.isSignedIn) {
             status.text = "Signed in"

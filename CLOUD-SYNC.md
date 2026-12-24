@@ -64,6 +64,18 @@ and loads everything. From then on the two PCs stay in sync through the account.
 - The stick's sign-in and admin password work once; the PC that uses them deletes them. Export again
   for each new PC. Treat a freshly exported stick like a key until it's used.
 
+## Per-platform list slots + "Sync now" (Dec 2026)
+- Block lists now live in `synced_settings` too: `androidLists` (phones) and
+  `desktopLists` (PCs), each patched on its own, so a PC saving its lists can no
+  longer overwrite the phones' copy (the old shared `configs` row is ignored once
+  the new slot exists; old app versions still use it).
+- The first time a device syncs a section, lists are COMBINED (its own kept, the
+  account's added), so a new or empty device can't wipe the account copy.
+- Each Android phone now gets its own device identity (model + short id).
+  Before, two phones of the same model shared one, and ignored each other.
+- Account & sync has **Send this device's blocks & Strict Mode to my account**
+  and **Get them from my account** buttons on both apps.
+
 ## USB stick sync (desktop, no account needed)
 Desktop app → Account & sync → **USB stick sync** → *Set up a USB stick…* and
 pick the stick. That creates a `StrictBlocker Sync` folder on it, filled with

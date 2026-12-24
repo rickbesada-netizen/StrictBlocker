@@ -45,7 +45,10 @@ object SettingsSync {
     const val WEEKLY = "weeklyWindow"
     const val ADULT = "adultFilter"
     const val ANDROID = "android"
-    val SECTIONS = listOf(STRICT, WEEKLY, ADULT, ANDROID)
+    // The phone's block lists, in their own slot (the PC has "desktopLists"),
+    // so a PC saving its lists can never overwrite the phone's or vice versa.
+    const val ANDROID_LISTS = "androidLists"
+    val SECTIONS = listOf(ANDROID_LISTS, STRICT, WEEKLY, ADULT, ANDROID)
 
     // ---------------------------------------------------------------- snapshot
 
@@ -53,6 +56,9 @@ object SettingsSync {
         STRICT -> strict(c)
         WEEKLY -> weekly(c)
         ADULT -> buildJsonObject { put("enabled", AdultBlockStore.isEnabled(c)) }
+        ANDROID_LISTS -> buildJsonObject {
+            put("lists", kotlinx.serialization.json.Json.parseToJsonElement(com.example.appblocker.BlockListStore.rawJson(c)))
+        }
         else -> android(c)
     }
 
@@ -132,9 +138,13 @@ object SettingsSync {
     /** Result of applying one remote section. */
     enum class Outcome { APPLIED, UNCHANGED, REFUSED }
 
-    fun apply(c: Context, section: String, remote: JsonObject): Outcome {
+    /** @param first true the first time this phone syncs this section: lists are
+     *  then COMBINED (yours kept + the account's added), never replaced, so a new
+     *  or empty device can't wipe the other's lists. */
+    fun apply(c: Context, section: String, remote: JsonObject, first: Boolean = false): Outcome {
         val before = snapshot(c, section)
         val refused = when (section) {
+            ANDROID_LISTS -> applyLists(c, remote, first)
             STRICT -> applyStrict(c, remote)
             WEEKLY -> applyWeekly(c, remote)
             ADULT -> applyAdult(c, remote)
@@ -147,6 +157,33 @@ object SettingsSync {
             after != before -> Outcome.APPLIED
             else -> Outcome.UNCHANGED
         }
+    }
+
+    private fun applyLists(c: Context, r: JsonObject, first: Boolean): Boolean {
+        val arr = r["lists"] as? JsonArray ?: return false
+        val remote = runCatching {
+            val a = org.json.JSONArray(arr.toString())
+            (0 until a.length()).map { com.example.appblocker.BlockList.fromJson(a.getJSONObject(it)) }
+        }.getOrNull() ?: return false
+        val local = com.example.appblocker.BlockListStore.getAll(c)
+        val locked = StrictModeStore.isActive(c)
+        val result = when {
+            // Locked: only take changes that ADD blocking.
+            locked -> com.example.appblocker.BlockListRules.mergeStricter(local, remote)
+            // First sync: keep every local list, take/add the account's.
+            first -> {
+                val byId = remote.associateBy { it.id }
+                local.map { byId[it.id] ?: it } + remote.filter { r0 -> local.none { it.id == r0.id } }
+            }
+            else -> remote
+        }
+        if (result != local) {
+            val out = org.json.JSONArray(); result.forEach { out.put(it.toJson()) }
+            com.example.appblocker.BlockListStore.applyRemoteJson(c, out.toString())
+        }
+        // Ours ended up different from the account's (stricter, or combined):
+        // report "refused" so CloudSync pushes our version back up.
+        return result != remote
     }
 
     /** True when this device could turn Strict Mode off by itself right now

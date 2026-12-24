@@ -77,6 +77,18 @@ object CloudSync {
     /** Called (on a background thread) after remote settings changed this device. */
     @Volatile var onRemoteSettingsApplied: (() -> Unit)? = null
 
+    // Sections this phone has synced at least once (persisted). Until then a
+    // section is combined, not replaced (see SettingsSync.apply).
+    private fun syncedOnce(sec: String) = prefs.getStringSet("synced_sections", emptySet())!!.contains(sec)
+    private fun markSynced(secs: Collection<String>) {
+        if (secs.isEmpty()) return
+        val cur = prefs.getStringSet("synced_sections", emptySet())!!.toMutableSet()
+        if (cur.addAll(secs)) prefs.edit().putStringSet("synced_sections", cur).apply()
+    }
+    // Once the account has the new per-platform list slot, the old shared
+    // "configs" row (which PCs and phones overwrote) is no longer applied.
+    private val newListsSeen get() = prefs.getBoolean("new_lists_seen", false)
+
     /** "Sync settings & Strict Mode" switch (Profile -> Account & sync). Default on. */
     var settingsSyncEnabled: Boolean
         get() = ::prefs.isInitialized && prefs.getBoolean(KEY_SYNC_SETTINGS, true)
@@ -120,14 +132,28 @@ object CloudSync {
     private suspend fun onSignedIn() {
         registerDevice()
         pullConfig()
-        pushLists()        // make sure the cloud has this device's current lists
+        // No blind push of the lists here: a brand-new (empty) phone would
+        // overwrite the account copy. Settings sync pulls first, combines on
+        // the first sync, and only then pushes.
         if (settingsSyncEnabled) { pullSettings(); pushSettings() }
         subscribe()
     }
 
     private suspend fun registerDevice() {
         val user = uid ?: return
-        val name = Build.MODEL ?: "Android phone"
+        // Unique per phone: model + a short id from this install's ANDROID_ID.
+        // Before, two phones of the SAME model shared one device row, so each
+        // treated the other's changes as its own echo and nothing synced.
+        val shortId = runCatching {
+            android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull()?.takeLast(4)?.uppercase() ?: ""
+        val name = (Build.MODEL ?: "Android phone") + if (shortId.isNotEmpty()) " · $shortId" else ""
+        if (prefs.getString("device_name_v2", null) != name) {
+            // Registered under the old shared name (or never): get our own row.
+            deviceId = null
+            prefs.edit().remove("device_id").putString("device_name_v2", name).apply()
+            lastSent.clear(); lastSeenAt.clear()
+        }
         if (deviceId != null) {
             runCatching {
                 client.from("devices").update(buildJsonObject { put("last_seen", nowIso()) }) {
@@ -195,6 +221,7 @@ object CloudSync {
     }
 
     private fun applyRemote(row: ConfigRow) {
+        if (newListsSeen && settingsSyncEnabled) return   // the per-platform slot is used instead
         if (row.updated_by != null && row.updated_by == deviceId) return  // our own write echoed back
         val data = row.data as? JsonObject ?: return
         // Only sync between devices running THIS app (ignore other-shaped configs).
@@ -311,6 +338,7 @@ object CloudSync {
         }.onSuccess {
             lastSent.putAll(sent)
             sent.keys.forEach { lastSeenAt[it] = now }
+            markSynced(sent.keys)
         }
     }
 
@@ -337,7 +365,9 @@ object CloudSync {
                     lastSent.putIfAbsent(sec, content)   // our own write echoed back
                     continue
                 }
-                val outcome = runCatching { SettingsSync.apply(appContext, sec, content) }
+                if (sec == SettingsSync.ANDROID_LISTS) prefs.edit().putBoolean("new_lists_seen", true).apply()
+                val first = !syncedOnce(sec)
+                val outcome = runCatching { SettingsSync.apply(appContext, sec, content, first) }
                     .getOrDefault(SettingsSync.Outcome.UNCHANGED)
                 val isPushBack = (r["_pushback"] as? JsonPrimitive)?.booleanOrNull == true
                 if (outcome == SettingsSync.Outcome.REFUSED && !isPushBack) {
@@ -346,10 +376,32 @@ object CloudSync {
                     lastSent[sec] = SettingsSync.snapshot(appContext, sec)
                 }
                 if (outcome == SettingsSync.Outcome.APPLIED) changed = true
+                markSynced(listOf(sec))
             }
         }
         if (changed) runCatching { onRemoteSettingsApplied?.invoke() }
         if (pushBack.isNotEmpty()) pushSettings(pushBack)
+    }
+
+    /** "Send this phone's blocks & Strict Mode to my account": push every
+     *  section now, as the newest version (other devices then take it, apart
+     *  from anything that would weaken one that's locked). */
+    suspend fun sendEverythingNow(): Boolean {
+        if (!isSignedIn) return false
+        if (!settingsSyncEnabled) settingsSyncEnabled = true
+        lastSent.clear()
+        pushSettings(SettingsSync.SECTIONS.toSet())
+        return true
+    }
+
+    /** "Get blocks & Strict Mode from my account": re-read everything from the
+     *  account and apply it (a locked phone still only takes stricter changes). */
+    suspend fun getEverythingNow(): Boolean {
+        if (!isSignedIn) return false
+        if (!settingsSyncEnabled) settingsSyncEnabled = true
+        lastSeenAt.clear()
+        pullSettings()
+        return true
     }
 
     suspend fun listDevices(): List<DeviceRow> = runCatching {

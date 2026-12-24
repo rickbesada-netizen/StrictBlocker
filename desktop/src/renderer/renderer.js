@@ -1053,6 +1053,14 @@ if($('exportCard')){
   };
 }
 
+// ---- Sync now buttons ----
+if($('cloudSendNow')){
+  $('cloudSendNow').onclick=async()=>{ $('cloudNowStatus').textContent='Sending…'; const r=await api.cloudSendNow();
+    $('cloudNowStatus').textContent=r&&r.error?'⚠ '+r.error:'✓ Sent. Your other signed-in devices pick it up within a few seconds (a locked device only takes stricter changes).'; };
+  $('cloudGetNow').onclick=async()=>{ $('cloudNowStatus').textContent='Getting…'; const r=await api.cloudGetNow();
+    $('cloudNowStatus').textContent=r&&r.error?'⚠ '+r.error:'✓ Up to date with your account.'; refresh(); };
+}
+
 // ---- USB stick sync ----
 async function renderUsb(st){
   if(!$('usbCard') || !api.usbStatus) return;

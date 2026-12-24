@@ -18,7 +18,13 @@
 const lock = require('../shared/lock');
 const weekly = require('../shared/weekly');
 
-const SECTIONS = ['strict', 'weeklyWindow', 'adultFilter', 'desktop'];
+// desktopLists: the PC's block lists in their OWN slot (the phone has
+// "androidLists"), so neither can overwrite the other's lists.
+const SECTIONS = ['desktopLists', 'strict', 'weeklyWindow', 'adultFilter', 'desktop'];
+
+// main.js supplies how lists are read and merged (it owns that logic).
+let listsHooks = null;
+function setListsHooks(h) { listsHooks = h; }
 
 // Stable JSON (sorted keys) so key order from Postgres doesn't look like a change.
 function canon(v) {
@@ -38,6 +44,7 @@ function cleanRanges(ranges) {
 }
 
 function snapshot(s, section) {
+  if (section === 'desktopLists') return listsHooks ? listsHooks.snapshot(s) : {};
   if (section === 'strict') {
     const st = lock.normalize(s.strict);
     return {
@@ -81,10 +88,20 @@ function localUnlockAllowed(s, now = Date.now()) {
 }
 
 // Apply one remote section to `s` (mutated). Returns 'applied' | 'unchanged' | 'refused'.
-function apply(s, section, r) {
+function apply(s, section, r, opts = {}) {
   const before = canon(snapshot(s, section));
   let refused = false;
   const locked = lock.isOn(s.strict);
+
+  if (section === 'desktopLists') {
+    if (!listsHooks) return 'unchanged';
+    // Locked: only stricter changes. First sync: combine (keep ours, add the
+    // account's). Otherwise: the newer copy wins.
+    listsHooks.merge(s, r, listsHooks.anyLock(s) ? 'stricter' : (opts.first ? 'union' : 'replace'));
+    const after = canon(snapshot(s, section));
+    if (after !== canon(r)) return 'refused';   // ours differs (stricter/combined): push it back
+    return after === before ? 'unchanged' : 'applied';
+  }
 
   if (section === 'strict') {
     const st = lock.normalize(s.strict);
@@ -164,7 +181,7 @@ function createTracker() {
         sent[sec] = c;
         patch[sec] = Object.assign({}, snap, { _at: now, _by: deviceId || '', _pushback: pushBack.includes(sec) });
       }
-      return Object.keys(patch).length ? { patch, commit: () => { Object.assign(lastSent, sent); for (const k of Object.keys(sent)) lastSeenAt[k] = now; } } : null;
+      return Object.keys(patch).length ? { patch, commit: () => { Object.assign(lastSent, sent); for (const k of Object.keys(sent)) { lastSeenAt[k] = now; (s.syncedSections || (s.syncedSections = {}))[k] = true; } } } : null;
     },
     // Apply a remote row's data to `s` (mutated). Returns { changed, pushBack }.
     applyRemote(s, data, deviceId) {
@@ -178,14 +195,17 @@ function createTracker() {
         if (at && at <= (lastSeenAt[sec] || 0)) continue;
         lastSeenAt[sec] = at;
         let res = 'unchanged';
-        try { res = apply(s, sec, r); } catch (e) {}
+        const first = !(s.syncedSections && s.syncedSections[sec]);
+        try { res = apply(s, sec, r, { first }); } catch (e) {}
+        (s.syncedSections || (s.syncedSections = {}))[sec] = true;
         if (res === 'refused' && !r._pushback) pushBack.push(sec);
         else lastSent[sec] = canon(snapshot(s, sec));
         if (res === 'applied') changed = true;
+        if (first) changed = true;   // persist the first-sync flag
       }
       return { changed, pushBack };
     }
   };
 }
 
-module.exports = { SECTIONS, snapshot, apply, canon, localUnlockAllowed, createTracker };
+module.exports = { SECTIONS, snapshot, apply, canon, localUnlockAllowed, createTracker, setListsHooks };

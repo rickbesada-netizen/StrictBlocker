@@ -294,6 +294,11 @@
               browser settings match on every signed-in device (phone too). A locked device is never weakened remotely.</span></span>
             <input id="cloudSyncSettings" type="checkbox" style="margin-left:12px" />
           </label>
+          <div class="pick-actions">
+            <button id="cloudSendNow" class="btn-outline small">Send this PC's blocks &amp; Strict Mode to my account</button>
+            <button id="cloudGetNow" class="btn-outline small">Get them from my account</button>
+          </div>
+          <p class="muted" id="cloudNowStatus"></p>
           <h4 style="margin:10px 0 4px">Your devices</h4>
           <div id="cloudDevices"></div>
           <p class="muted">Use the buttons to arm Strict Mode or lock everything on another device. (Turning Strict
