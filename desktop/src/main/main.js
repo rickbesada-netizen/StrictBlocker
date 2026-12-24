@@ -372,6 +372,17 @@ if (gotLock) app.whenReady().then(() => {
     }
   });
   setInterval(() => { try { usbSync.tick(); } catch (e) {} }, 4000);
+  // The two Strict Mode exceptions are now ON by default. Existing installs
+  // get them switched on once - but only while unlocked, because switching a
+  // loosening option on during a lock is exactly what the lock forbids.
+  setInterval(() => {
+    try {
+      const s = store.get();
+      if (s.exceptionsDefaultOnV1 || anyLockOn()) return;
+      s.strictAllowUpdates = true; s.allowListInstallers = true; s.exceptionsDefaultOnV1 = true;
+      store.set(s);
+    } catch (e) {}
+  }, 10000);
   setInterval(() => {
     ensureExtension(); // re-assert the force-install policy every 10s
     // Remember the first time the extension connects (unlocks hard enforcement).

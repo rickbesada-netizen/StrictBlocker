@@ -138,9 +138,9 @@ object SettingsSync {
     /** Result of applying one remote section. */
     enum class Outcome { APPLIED, UNCHANGED, REFUSED }
 
-    /** @param first true the first time this phone syncs this section: lists are
-     *  then COMBINED (yours kept + the account's added), never replaced, so a new
-     *  or empty device can't wipe the other's lists. */
+    /** @param first true the first time this phone syncs this section. The
+     *  account always wins when unlocked; an EMPTY device never uploads its
+     *  (empty) lists over the account's (see CloudSync.pushSettings). */
     fun apply(c: Context, section: String, remote: JsonObject, first: Boolean = false): Outcome {
         val before = snapshot(c, section)
         val refused = when (section) {
@@ -170,11 +170,8 @@ object SettingsSync {
         val result = when {
             // Locked: only take changes that ADD blocking.
             locked -> com.example.appblocker.BlockListRules.mergeStricter(local, remote)
-            // First sync: keep every local list, take/add the account's.
-            first -> {
-                val byId = remote.associateBy { it.id }
-                local.map { byId[it.id] ?: it } + remote.filter { r0 -> local.none { it.id == r0.id } }
-            }
+            // Unlocked: the ACCOUNT is the source of truth - this phone takes
+            // exactly what the account has (first sign-in included).
             else -> remote
         }
         if (result != local) {

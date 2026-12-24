@@ -321,6 +321,10 @@ object CloudSync {
             for (sec in SettingsSync.SECTIONS) {
                 val snap = SettingsSync.snapshot(appContext, sec)
                 if (lastSent[sec] == snap && sec !in pushBack) continue
+                // Never upload EMPTY lists from a phone that has never synced
+                // them: that would wipe the account copy for every device.
+                if (sec == SettingsSync.ANDROID_LISTS && !syncedOnce(sec) &&
+                    ((snap["lists"] as? kotlinx.serialization.json.JsonArray)?.isEmpty() != false)) continue
                 sent[sec] = snap
                 put(sec, JsonObject(snap + mapOf(
                     "_at" to JsonPrimitive(now),

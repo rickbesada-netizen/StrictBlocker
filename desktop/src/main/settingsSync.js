@@ -95,9 +95,9 @@ function apply(s, section, r, opts = {}) {
 
   if (section === 'desktopLists') {
     if (!listsHooks) return 'unchanged';
-    // Locked: only stricter changes. First sync: combine (keep ours, add the
-    // account's). Otherwise: the newer copy wins.
-    listsHooks.merge(s, r, listsHooks.anyLock(s) ? 'stricter' : (opts.first ? 'union' : 'replace'));
+    // Locked: only stricter changes. Unlocked: the ACCOUNT is the source of
+    // truth, so this PC takes exactly what it has (first sign-in included).
+    listsHooks.merge(s, r, listsHooks.anyLock(s) ? 'stricter' : 'replace');
     const after = canon(snapshot(s, section));
     if (after !== canon(r)) return 'refused';   // ours differs (stricter/combined): push it back
     return after === before ? 'unchanged' : 'applied';
@@ -178,6 +178,9 @@ function createTracker() {
         const snap = snapshot(s, sec);
         const c = canon(snap);
         if (lastSent[sec] === c && !pushBack.includes(sec)) continue;
+        // Never upload EMPTY lists from a PC that has never synced them (it
+        // would wipe the account copy for every device).
+        if (sec === 'desktopLists' && !(s.syncedSections && s.syncedSections[sec]) && !((snap.lists || []).length)) continue;
         sent[sec] = c;
         patch[sec] = Object.assign({}, snap, { _at: now, _by: deviceId || '', _pushback: pushBack.includes(sec) });
       }
