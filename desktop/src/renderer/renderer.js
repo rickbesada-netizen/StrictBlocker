@@ -1061,6 +1061,19 @@ if($('exportCard')){
   };
 }
 
+// ---- Sync activity line ----
+async function renderSyncActivity(){
+  if(!$('cloudNowStatus') || !api.cloudActivity) return;
+  let a; try{ a=await api.cloudActivity(); }catch{ return; }
+  if(!a || $('cloudNowStatus').dataset.busy) return;
+  const t=(x)=>new Date(x.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  const parts=[];
+  if(a.sent) parts.push('Last sent '+t(a.sent)+' ('+a.sent.what.join(', ')+')');
+  if(a.received) parts.push('last received '+t(a.received)+' ('+a.received.what.join(', ')+')');
+  $('cloudNowStatus').textContent=(a.error?'⚠ '+a.error+'. ':'')+(parts.join(' · ')||'Nothing sent or received since StrictBlocker started.');
+}
+setInterval(renderSyncActivity,5000); renderSyncActivity();
+
 // ---- Sync now buttons ----
 if($('cloudSendNow')){
   $('cloudSendNow').onclick=async()=>{ $('cloudNowStatus').textContent='Sending…'; const r=await api.cloudSendNow();

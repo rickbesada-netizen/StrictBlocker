@@ -202,14 +202,23 @@ settingsSync.setListsHooks({
   anyLock: () => anyLockOn()
 });
 let settingsPushing = false;
+// Shown under Account & sync so you can see sync actually happening.
+const syncActivity = { sent: null, received: null, error: '' };
+const SECTION_NAMES = { desktopLists: 'block lists', strict: 'Strict Mode', weeklyWindow: 'weekly window',
+  adultFilter: 'adult filter', desktop: 'allow-list & PC settings' };
 
 async function pushSettings(pushBack = []) {
   if (settingsPushing || !sync.isSignedIn() || store.get().syncSettings === false) return;
   const built = settingsTracker.buildPatch(store.get(), sync.getDeviceId(), pushBack);
   if (!built) return;
   settingsPushing = true;
-  try { if (await sync.mergeSettings(built.patch)) built.commit(); }
-  finally { settingsPushing = false; }
+  try {
+    if (await sync.mergeSettings(built.patch)) {
+      built.commit();
+      syncActivity.sent = { t: Date.now(), what: Object.keys(built.patch).map(k => SECTION_NAMES[k] || k) };
+      syncActivity.error = '';
+    } else syncActivity.error = (sync.status().lastError || 'Could not reach your account');
+  } finally { settingsPushing = false; }
 }
 
 function applyRemoteSettings(data) {
@@ -217,6 +226,7 @@ function applyRemoteSettings(data) {
   if (data.desktopLists) newListsSeen = true;
   const s = store.get();
   const { changed, pushBack } = settingsTracker.applyRemote(s, data, sync.getDeviceId());
+  if (changed) syncActivity.received = { t: Date.now(), what: Object.keys(data).filter(k => SECTION_NAMES[k] && data[k] && data[k]._by !== sync.getDeviceId()).map(k => SECTION_NAMES[k]) };
   if (changed) {
     store.set(s);
     try { engine.tick(); } catch (e) {}
@@ -822,6 +832,7 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('usb:syncNow', () => { try { usbSync.syncNow(); } catch (e) {} return usbSync.status(); });
   ipcMain.handle('usb:enabled', (_e, on) => { const s = store.get(); s.usbSyncEnabled = !!on; store.set(s); return usbSync.status(); });
   // "Send this PC's blocks & Strict Mode to my account" / "Get them from my account".
+  ipcMain.handle('cloud:activity', () => syncActivity);
   ipcMain.handle('cloud:sendNow', async () => {
     if (!sync.isSignedIn()) return { error: 'Sign in first.' };
     { const s = store.get(); if (s.syncSettings === false) { s.syncSettings = true; store.set(s); } }

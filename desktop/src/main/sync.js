@@ -62,8 +62,32 @@ function loadLib() {
   } catch (e) { supa = null; lastErr = 'createClient: ' + (e && e.message || e); return false; }
 }
 
+// Unique per PC: computer name + a short id from Windows' MachineGuid (or the
+// Mac's hardware UUID). Two PCs with the same computer name used to share one
+// device row, so each dropped the other's changes as its own echo.
+let machineSuffix = null;
+function machineId() {
+  if (machineSuffix !== null) return machineSuffix;
+  machineSuffix = '';
+  try {
+    const { execFileSync } = require('child_process');
+    if (process.platform === 'win32') {
+      const out = execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'], { windowsHide: true }).toString();
+      const m = out.match(/MachineGuid\s+REG_SZ\s+([0-9a-f-]+)/i);
+      if (m) machineSuffix = m[1].replace(/-/g, '').slice(-4).toUpperCase();
+    } else if (process.platform === 'darwin') {
+      const out = execFileSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']).toString();
+      const m = out.match(/IOPlatformUUID" = "([0-9A-F-]+)"/i);
+      if (m) machineSuffix = m[1].replace(/-/g, '').slice(-4).toUpperCase();
+    }
+  } catch (e) {}
+  return machineSuffix;
+}
 function deviceName() {
-  try { return os.hostname() || 'This device'; } catch (e) { return 'This device'; }
+  let host = 'This device';
+  try { host = os.hostname() || host; } catch (e) {}
+  const id = machineId();
+  return id ? host + ' · ' + id : host;
 }
 function platform() {
   return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
@@ -73,7 +97,11 @@ async function init(store, hdlrs, userDataDir) {
   cfgStore = store; handlers = hdlrs || {};
   sessFile = path.join(userDataDir, 'cloud-session.json');
   idFile = path.join(userDataDir, 'device-id.json');
-  try { deviceId = JSON.parse(fs.readFileSync(idFile, 'utf8')).id; } catch (e) { deviceId = null; }
+  try {
+    const saved = JSON.parse(fs.readFileSync(idFile, 'utf8'));
+    // Registered under the old (possibly shared) name: get this PC its own row.
+    deviceId = saved.name === deviceName() ? saved.id : null;
+  } catch (e) { deviceId = null; }
   if (!loadLib()) return;
   // Restore a saved session if present.
   try {
@@ -180,7 +208,8 @@ function status() {
     signedIn: !!session,
     email: session && session.user && session.user.email || '',
     deviceId, deviceName: deviceName(),
-    syncSettings: !!(cfgStore && cfgStore.get && cfgStore.get().syncSettings !== false)
+    syncSettings: !!(cfgStore && cfgStore.get && cfgStore.get().syncSettings !== false),
+    lastError: typeof lastErr === 'string' ? lastErr : ''
   };
 }
 
@@ -199,14 +228,14 @@ async function registerDevice() {
       if (existing && existing.length) {
         deviceId = existing[0].id;
         await supa.from('devices').update({ last_seen: new Date().toISOString() }).eq('id', deviceId);
-        try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId })); } catch (e) {}
+        try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId, name: deviceName() })); } catch (e) {}
         return;
       }
     } catch (e) {}
     const { data } = await supa.from('devices')
       .insert({ user_id: uid(), name: deviceName(), platform: platform() })
       .select().single();
-    if (data) { deviceId = data.id; try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId })); } catch (e) {} }
+    if (data) { deviceId = data.id; try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId, name: deviceName() })); } catch (e) {} }
   } catch (e) {}
 }
 
