@@ -901,7 +901,16 @@ if (gotLock) app.whenReady().then(() => {
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const latest = Number(data.build) || 0;
-      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() && !(helperUp() && store.get().strictAllowUpdates && lock.isOn(store.get().strict) && Date.parse(data.time || '') < (store.get().strict.activatedAt || 0)) };
+      const sx = store.get();
+      const lockedNow = anyLockOn();
+      // Why it can't install right now (shown on the Updates card).
+      let waitReason = '';
+      if (lockedNow) {
+        if (!sx.strictAllowUpdates) waitReason = 'notAllowed';
+        else if (lock.isOn(sx.strict) && !(Date.parse(data.time || '') < (sx.strict.activatedAt || 0))) waitReason = 'publishedDuringLock';
+        else if (!helperUp()) waitReason = 'noService';
+      }
+      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: !!waitReason, waitReason };
     } catch (e) {
       return { current: Number(cur.build) || 0, latest: null, error: 'Could not reach the update server (no internet?).', strictOn: anyLockOn() };
     }

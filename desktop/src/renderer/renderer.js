@@ -810,8 +810,13 @@ async function doCheckUpdate(silent){
   if(r.error){ if(hint && !silent) hint.textContent=r.error; return; }
   if(r.updateAvailable){
     if(ib) ib.style.display = r.strictOn ? 'none' : '';
+    const why = {
+      publishedDuringLock: '🔔 Build '+r.latest+' is waiting: it came out after this Strict Mode lock started, so it installs by itself once the lock ends (that rule stops a bypass version made mid-lock).',
+      notAllowed: '🔔 An update is available. Updates are switched off during Strict Mode (Strict Mode tab → Exceptions), so it installs once Strict Mode ends.',
+      noService: '🔔 An update is available, but StrictBlocker\'s protection service isn\'t running. It installs once Strict Mode ends.'
+    };
     if(hint) hint.textContent = r.strictOn
-      ? '🔔 An update is available — turn Strict Mode off (Strict Mode tab) to install it.'
+      ? (why[r.waitReason] || '🔔 An update is available. It installs once Strict Mode ends.')
       : '🔔 An update is available. Click "Update now".';
   } else {
     if(ib) ib.style.display='none';
