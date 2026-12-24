@@ -70,7 +70,16 @@ const WIN_ESSENTIALS = new Set([
   'system', 'system idle process', 'registry', 'memory compression', 'secure system',
   'vmmem', 'vmmemwsl', 'vmwp.exe', 'vmcompute.exe', 'lsaiso.exe', 'wudfhost.exe', 'sgrmbroker.exe',
   // Windows Update's own installer service.
-  'trustedinstaller.exe', 'tiworker.exe'
+  'trustedinstaller.exe', 'tiworker.exe',
+  // Built-in Windows tools and overlays that open from shortcuts and must keep
+  // working: Win+Shift+S / Print Screen snipping, Win+V clipboard, Win+.
+  // emoji, Alt+Tab / Win+Tab, notifications, Quick Settings, the touch
+  // keyboard, the UAC and sign-in prompts.
+  'screenclippinghost.exe', 'snippingtool.exe', 'screensketch.exe',
+  'shellhost.exe', 'widgets.exe', 'searchui.exe', 'lockscreencontent.exe',
+  'tabtip.exe', 'consent.exe', 'credentialuibroker.exe', 'useroobebroker.exe',
+  'smartscreen.exe', 'securityhealthhost.exe', 'openwith.exe', 'pickerhost.exe',
+  'filepicker.exe', 'werfault.exe'
 ]);
 
 // Installers, updaters and uninstallers (e.g. "Trickster-Setup-2.1.exe",
