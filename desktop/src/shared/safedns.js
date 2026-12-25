@@ -47,17 +47,39 @@ async function regDel(sub, name) {
   await run('reg', ['delete', `HKCU\\${sub}`, '/v', name, '/f']);
 }
 
+// VPN-proofing: a browser VPN/proxy sends traffic (and DNS) through someone
+// else's server, skipping both the family DNS and the hosts file. While the
+// adult filter is on, switch those off:
+//  - Chrome/Edge/Brave: disable every extension that needs the "proxy"
+//    permission (that's what VPN/proxy extensions use)
+//  - Brave: Brave VPN and Tor private windows off
+//  - Firefox: the built-in VPN off (IPProtectionAvailable, Firefox 149+)
+const NO_PROXY_EXTENSIONS = JSON.stringify({ '*': { blocked_permissions: ['proxy'] } });
+const BRAVE_KEY = 'SOFTWARE\\Policies\\BraveSoftware\\Brave';
+const FIREFOX_ROOT = 'SOFTWARE\\Policies\\Mozilla\\Firefox';
+
 async function applyWindows(on) {
   for (const k of CHROMIUM_KEYS) {
     if (on) {
       await regAdd(k, 'DnsOverHttpsMode', 'REG_SZ', 'automatic');
       await regAdd(k, 'DnsOverHttpsTemplates', 'REG_SZ', DOH_URL);
       await regAdd(k, 'ForceGoogleSafeSearch', 'REG_DWORD', 1);
+      await regAdd(k, 'ExtensionSettings', 'REG_SZ', NO_PROXY_EXTENSIONS);
     } else {
       await regDel(k, 'DnsOverHttpsMode');
       await regDel(k, 'DnsOverHttpsTemplates');
       await regDel(k, 'ForceGoogleSafeSearch');
+      await regDel(k, 'ExtensionSettings');
     }
+  }
+  if (on) {
+    await regAdd(BRAVE_KEY, 'BraveVPNDisabled', 'REG_DWORD', 1);
+    await regAdd(BRAVE_KEY, 'TorDisabled', 'REG_DWORD', 1);
+    await regAdd(FIREFOX_ROOT, 'IPProtectionAvailable', 'REG_DWORD', 0);
+  } else {
+    await regDel(BRAVE_KEY, 'BraveVPNDisabled');
+    await regDel(BRAVE_KEY, 'TorDisabled');
+    await regDel(FIREFOX_ROOT, 'IPProtectionAvailable');
   }
   if (on) {
     await regAdd(FIREFOX_KEY, 'Enabled', 'REG_DWORD', 1);
@@ -80,11 +102,16 @@ async function applyMac(on) {
     }
   }
   if (on) {
+    await run('defaults', ['write', 'com.brave.Browser', 'BraveVPNDisabled', '-bool', 'true']);
+    await run('defaults', ['write', 'com.brave.Browser', 'TorDisabled', '-bool', 'true']);
+    await run('defaults', ['write', 'org.mozilla.firefox', 'IPProtectionAvailable', '-bool', 'false']);
     await run('defaults', ['write', 'org.mozilla.firefox', 'EnterprisePoliciesEnabled', '-bool', 'true']);
     await run('defaults', ['write', 'org.mozilla.firefox', 'DNSOverHTTPS', '-dict',
       'Enabled', '-bool', 'true', 'ProviderURL', '-string', DOH_URL, 'Fallback', '-bool', 'true', 'Locked', '-bool', 'true']);
   } else {
     await run('defaults', ['delete', 'org.mozilla.firefox', 'DNSOverHTTPS']);
+    await run('defaults', ['delete', 'org.mozilla.firefox', 'IPProtectionAvailable']);
+    for (const k of ['BraveVPNDisabled', 'TorDisabled']) await run('defaults', ['delete', 'com.brave.Browser', k]);
   }
 }
 
