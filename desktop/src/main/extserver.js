@@ -41,6 +41,11 @@ function start(store) {
         for (const w of (l.websites || [])) { const c = sites.clean(w); if (c) blockDomains.push(c); }
         for (const ex of (l.exceptions || [])) { const e = String(ex || '').trim(); if (e) blockExceptions.push(e); }
       }
+      // Adult filter: the extension also blocks the biggest adult sites by
+      // ADDRESS, inside the browser. That works even when the browser's
+      // traffic goes through a VPN/proxy, which skips both the family DNS and
+      // the hosts file (reported: pornhub loading in Firefox with a VPN).
+      if (s.adultFilter) for (const d of require('../shared/adultcore')) blockDomains.push(d);
       const body = JSON.stringify({
         webFilterEnabled: !!(s.webFilter && s.webFilter.enabled),
         allowedSites: (s.webFilter && s.webFilter.allowedSites) || [],
