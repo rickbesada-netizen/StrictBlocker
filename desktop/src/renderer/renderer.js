@@ -767,7 +767,8 @@ if($('autoUpdateToggle')){
     if(state) $('autoUpdateToggle').checked = state.autoUpdate !== false;
     let st=null; try{ st=await api.updateStatus(); }catch{}
     if(!st || Date.now()-(st.t||0) > 10*60000) return;
-    if(st.state==='downloading') $('updateHint').textContent='⬇ Downloading the new version…';
+    if(st.state==='downloading') $('updateHint').textContent='⬇ Downloading the new version… '+(st.pct!=null?st.pct+'%':'')+(st.attempt>1?' (try '+st.attempt+' of 3)':'');
+    else if(st.state==='error') $('updateHint').textContent='⚠ Update failed: '+(st.err||'unknown error')+'. It will try again in a few minutes.';
     else if(st.state==='installing') $('updateHint').textContent='Installing the new version… StrictBlocker will close and reopen by itself.';
   },3000);
 }
@@ -836,7 +837,7 @@ if($('installUpdateBtn')) $('installUpdateBtn').onclick=async()=>{
   const t=setInterval(async()=>{
     let st=null; try{ st=await api.updateStatus(); }catch{}
     if(!st || st.id!==r.id) return;
-    if(st.state==='downloading') $('updateHint').textContent='Downloading the update…';
+    if(st.state==='downloading') $('updateHint').textContent='Downloading the update… '+(st.pct!=null?st.pct+'%':'');
     else if(st.state==='installing') $('updateHint').textContent='Installing… StrictBlocker will close and reopen by itself in a minute.';
     else if(st.state==='error'){ clearInterval(t); $('updateHint').textContent='⚠ Update failed: '+(st.err||'unknown error'); }
   },1500);

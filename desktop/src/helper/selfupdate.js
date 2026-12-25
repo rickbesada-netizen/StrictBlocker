@@ -21,28 +21,43 @@ const BASE = 'https://github.com/rickbesada-netizen/StrictBlocker/releases/downl
 const TASK = 'StrictBlockerUpdate';
 let busy = false;
 
+// Every request has a timeout: a stalled connection used to hang forever and,
+// because the helper stayed "busy", no update was ever retried.
 function get(url, redirects = 6) {
   return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'StrictBlocker-Helper' } }, res => {
+    const req = https.get(url, { headers: { 'User-Agent': 'StrictBlocker-Helper' }, timeout: 30000 }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), redirects - 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
       resolve(res);
-    }).on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('connection timed out')));
+    req.on('error', reject);
   });
 }
 async function getText(url) {
   const res = await get(url);
   return new Promise((resolve, reject) => { let d = ''; res.setEncoding('utf8'); res.on('data', c => d += c); res.on('end', () => resolve(d)); res.on('error', reject); });
 }
-async function download(url, dest) {
+async function download(url, dest, onProgress) {
   const res = await get(url);
   const expected = Number(res.headers['content-length']) || 0;
   await new Promise((resolve, reject) => {
     const f = fs.createWriteStream(dest);
-    res.on('error', reject); res.on('aborted', () => reject(new Error('download interrupted')));
-    res.pipe(f); f.on('finish', () => f.close(resolve)); f.on('error', reject);
+    let got = 0, lastPct = -1;
+    // No data for 30 s, or longer than 15 min in total = give up (retried).
+    let idle = setTimeout(() => res.destroy(new Error('download stalled')), 30000);
+    const total = setTimeout(() => res.destroy(new Error('download took too long')), 15 * 60000);
+    const done = (fn) => (x) => { clearTimeout(idle); clearTimeout(total); fn(x); };
+    res.on('data', (c) => {
+      clearTimeout(idle); idle = setTimeout(() => res.destroy(new Error('download stalled')), 30000);
+      got += c.length;
+      const pct = expected ? Math.floor(got * 100 / expected) : 0;
+      if (onProgress && pct !== lastPct && pct % 5 === 0) { lastPct = pct; onProgress(pct); }
+    });
+    res.on('error', done(reject)); res.on('aborted', done(() => reject(new Error('download interrupted'))));
+    res.pipe(f); f.on('finish', () => f.close(done(resolve))); f.on('error', done(reject));
   });
   const got = fs.statSync(dest).size;
   if (expected && got !== expected) throw new Error('download incomplete');
@@ -90,7 +105,16 @@ async function tick(dir, cfg) {
     if (!/^[\w.\-]+\.exe$/.test(exeName)) throw new Error('bad installer name');
     const exe = path.join(upd, 'StrictBlocker-Setup.exe');
     try { fs.unlinkSync(exe); } catch (e) {}
-    await download(BASE + '/' + encodeURIComponent(exeName), exe);
+    // Up to 3 tries, with progress shown on the Updates card.
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await download(BASE + '/' + encodeURIComponent(exeName), exe,
+          (pct) => writeJson(statusFile, { id: req.id, state: 'downloading', pct, attempt, t: Date.now() }));
+        lastErr = null; break;
+      } catch (e) { lastErr = e; try { fs.unlinkSync(exe); } catch (x) {} }
+    }
+    if (lastErr) throw lastErr;
 
     writeJson(statusFile, { id: req.id, state: 'installing', build: info.build, t: Date.now() });
     await run('schtasks', ['/Create', '/TN', TASK, '/SC', 'ONCE', '/ST', '23:59', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F',
