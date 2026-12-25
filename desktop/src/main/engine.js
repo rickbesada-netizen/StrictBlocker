@@ -61,6 +61,8 @@ class Engine {
     for (const l of active) for (const w of (l.websites || [])) {
       if (!sites.websiteHasException(w, l.exceptions)) domains.push(w);
     }
+    // Small curated adult list (not the old huge one) as a second layer.
+    if (this.store.get().adultFilter) domains.push(...require('../shared/adultcore'));
     // Only write hosts when elevated; otherwise the SYSTEM helper handles it
     // (and we must not surface a "need admin" error for the standard-user app).
     if (this.canWriteHosts) {

@@ -41,6 +41,9 @@ function desiredDomains(cfg) {
       if (!sites.websiteHasException(w, l.exceptions)) out.push(w);
     }
   }
+  // Adult filter: also block the biggest adult sites in the hosts file (a
+  // second layer under the family DNS - see shared/adultcore.js).
+  if (cfg.adultFilter) out.push(...require('../shared/adultcore'));
   return [...new Set(out)];
 }
 
