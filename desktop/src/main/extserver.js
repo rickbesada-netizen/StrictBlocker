@@ -72,6 +72,10 @@ function start(store) {
       let b = '';
       try { b = new URL(req.url, 'http://x').searchParams.get('b') || ''; } catch {}
       if (b) beats[b.toLowerCase()] = lastBeat;
+      // The old Firefox add-on (1.0.0, still the one on Mozilla's store) sends
+      // beats without saying which browser it's in. Every current Chromium build
+      // tags its beats, so an untagged one is taken as Firefox's.
+      else beats.firefox = lastBeat;
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end('{"ok":true}');
     }
