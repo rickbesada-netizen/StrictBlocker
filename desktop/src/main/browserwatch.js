@@ -154,6 +154,45 @@ async function adultSweep() {
 
 const firstSeen = new Map(); // browser name -> first time we saw it running while protected-but-stale
 
+// "Install the extension" window: after a browser is closed for not having the
+// extension, the user can ask for a few minutes in that browser to install it.
+// Kept short and rationed so it can't be used as a way around the blocking.
+const INSTALL_WINDOW_MS = 3 * 60 * 1000;
+const INSTALL_EVERY_MS = 10 * 60 * 1000;
+const installUntil = new Map(); // browser id -> time the window ends
+const installGiven = new Map(); // browser id -> when it was last given
+const INSTALL_URL = {
+  firefox: 'https://addons.mozilla.org/firefox/addon/appblocker-web-filter/',
+  chrome: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj',
+  edge: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj',
+  brave: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj'
+};
+const LAUNCH = { firefox: 'firefox', chrome: 'chrome', edge: 'msedge', brave: 'brave' };
+const NICE = { firefox: 'Firefox', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', vivaldi: 'Vivaldi', opera: 'Opera' };
+let onClosed = null; // main.js: (browserId, niceName, canInstall) => void
+
+function setOnClosed(fn) { onClosed = fn; }
+
+// Opens that browser on the extension's install page and holds off closing it
+// for a few minutes. Returns { ok, wait } (wait = ms until it can be used again).
+function allowInstall(id) {
+  const now = Date.now();
+  const last = installGiven.get(id) || 0;
+  if (now - last < INSTALL_EVERY_MS) return { ok: false, wait: INSTALL_EVERY_MS - (now - last) };
+  if (!INSTALL_URL[id]) return { ok: false, wait: 0 };
+  installGiven.set(id, now);
+  installUntil.set(id, now + INSTALL_WINDOW_MS);
+  const url = INSTALL_URL[id];
+  const { execFile } = require('child_process');
+  if (process.platform === 'win32') {
+    execFile('cmd', ['/c', 'start', '', LAUNCH[id], url], { windowsHide: true }, () => {});
+  } else {
+    const appName = { firefox: 'Firefox', chrome: 'Google Chrome', edge: 'Microsoft Edge', brave: 'Brave Browser' }[id];
+    execFile('open', ['-a', appName, url], () => {});
+  }
+  return { ok: true, wait: 0 };
+}
+
 let timer = null;
 
 function start(store) {
@@ -235,10 +274,13 @@ async function tick(store) {
       continue;
     }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
+    if ((installUntil.get(id) || 0) > now) continue; // user is installing the extension right now
     const grace = seenFreshIds.has(id) ? QUICK_GRACE_MS : GRACE_MS;
     if (now - firstSeen.get(b) < grace) continue;
     if (id === 'firefox' && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's own windows
     apps.killByName(b);
+    firstSeen.delete(b);
+    try { if (onClosed) onClosed(id, NICE[id] || b, !!INSTALL_URL[id]); } catch {}
   }
 
   // Trickster: same rule as Chrome, via its self-reported 'trickster' beats.
@@ -262,4 +304,4 @@ function closableBrowserNames() {
   return [...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...VIRTUAL_MACHINES].map(s => s.toLowerCase());
 }
 
-module.exports = { start, stop, closableBrowserNames };
+module.exports = { start, stop, closableBrowserNames, setOnClosed, allowInstall };

@@ -351,6 +351,25 @@ if (gotLock) app.whenReady().then(() => {
   engine.start();
   extserver.start(store);
   browserwatch.start(store);
+  // When a browser is closed for not having the extension, say so and offer a
+  // short window to install it there (rationed: once per 10 minutes per browser).
+  const askedClose = new Map();
+  browserwatch.setOnClosed((id, nice, canInstall) => {
+    const now = Date.now();
+    if (now - (askedClose.get(id) || 0) < 120000) return; // don't stack popups
+    askedClose.set(id, now);
+    const buttons = canInstall ? ['Install the extension in ' + nice, 'OK'] : ['OK'];
+    dialog.showMessageBox({
+      type: 'warning', title: 'StrictBlocker', buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true,
+      message: nice + ' was closed',
+      detail: 'The StrictBlocker extension is missing or switched off in ' + nice + '.' +
+        (canInstall ? '\n\nClick "Install" to open ' + nice + ' on the extension page. You get 3 minutes to add it (or switch it back on in the add-ons page). After that, ' + nice + ' is closed again if the extension still isn\'t running.' : '')
+    }).then(r => {
+      if (!canInstall || r.response !== 0) return;
+      const res = browserwatch.allowInstall(id);
+      if (!res.ok && res.wait) dialog.showMessageBox({ type: 'info', title: 'StrictBlocker', buttons: ['OK'], message: 'Try again in ' + Math.ceil(res.wait / 60000) + ' minute(s)', detail: 'The install window can be used once every 10 minutes per browser.' });
+    }).catch(() => {});
+  });
   ensureExtension();
 
   // Optional cloud sync (no-op unless a Supabase project is configured).
