@@ -175,10 +175,12 @@ function setOnClosed(fn) { onClosed = fn; }
 
 // Opens that browser on the extension's install page and holds off closing it
 // for a few minutes. Returns { ok, wait } (wait = ms until it can be used again).
-function allowInstall(id) {
+// No limit while Strict Mode is off. While a lock is on, rationed to once per
+// 10 minutes per browser, so it can't be used to browse around the lock.
+function allowInstall(id, locked) {
   const now = Date.now();
   const last = installGiven.get(id) || 0;
-  if (now - last < INSTALL_EVERY_MS) return { ok: false, wait: INSTALL_EVERY_MS - (now - last) };
+  if (locked && now - last < INSTALL_EVERY_MS) return { ok: false, wait: INSTALL_EVERY_MS - (now - last) };
   if (!INSTALL_URL[id]) return { ok: false, wait: 0 };
   installGiven.set(id, now);
   installUntil.set(id, now + INSTALL_WINDOW_MS);
