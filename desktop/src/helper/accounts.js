@@ -56,7 +56,12 @@ async function tick(cfg, dir) {
   const q = readJson(queueFile);
   if (!Array.isArray(q) || q.length === 0) return;
 
-  if (locked) {
+  // Setting UP lockdown for the first time only makes the PC stricter, so it's
+  // allowed during a lock (e.g. a new PC set up from a USB stick that already
+  // carried Strict Mode). Everything else - teardown, promote, password
+  // changes, redoing it - stays blocked while locked.
+  const firstLockdown = q[0] && q[0].type === 'lockdown' && !(cfg && cfg.adminLockdownDone);
+  if (locked && !firstLockdown) {
     // Never change accounts during a lock.
     writeJson(path.join(dir, 'admin-result.json'), { id: q[0] && q[0].id, ok: false, err: 'Strict Mode is on - unlock first', ts: Date.now() });
     rm(queueFile);

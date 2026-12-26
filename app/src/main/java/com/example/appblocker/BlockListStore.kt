@@ -67,6 +67,10 @@ object BlockListStore {
         upsert(context, list.copy(enabled = enabled))
     }
 
+    /** Save lists merged from another device while locked (also pushes them up). */
+    @Synchronized
+    fun saveMerged(context: Context, lists: List<BlockList>) = saveAll(context, lists)
+
     private fun saveAll(context: Context, lists: List<BlockList>) {
         val arr = JSONArray()
         lists.forEach { arr.put(it.toJson()) }

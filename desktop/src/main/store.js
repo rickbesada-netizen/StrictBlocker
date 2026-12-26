@@ -40,6 +40,21 @@ function defaults() {
     // client values, safe to store. Rick can also hardcode them in sync.js.
     cloudUrl: '',
     cloudAnonKey: '',
+    // Signed in: also sync Strict Mode (on/off, timer, password, schedule), the
+    // weekly window, the adult filter and PC settings with the user's other
+    // devices (phone included). Locked devices are never weakened remotely.
+    syncSettings: true,
+    // Loosening options (OFF = strictest). Can only be turned ON while Strict
+    // Mode is off; can be turned off any time.
+    strictAllowUpdates: true,       // StrictBlocker updates may install during Strict Mode
+    allowListInstallers: true,      // installers/updaters get through the app allow-list
+    // Close ANY browser where the extension isn't running (all the time). Off by
+    // default: until the extension is published it can't install anywhere.
+    requireExtension: false,
+    autoUpdate: true,
+    // Optional cooling-off: during a lock, only install versions published
+    // BEFORE the lock started. Off by default.
+    strictCoolingOff: false,               // install new versions automatically (Settings > Updates)
     // The single weekly window when Strict Mode / a frozen account can be turned
     // off. Everything is locked the rest of the week. Minimum 1 minute.
     weeklyWindow: { enabled: false, day: 0, start: '03:00', minutes: 1 },
@@ -90,6 +105,9 @@ class Store {
     if (d.adminPassword === undefined) d.adminPassword = '';
     if (d.cloudUrl === undefined) d.cloudUrl = '';
     if (d.cloudAnonKey === undefined) d.cloudAnonKey = '';
+    if (d.syncSettings === undefined) d.syncSettings = true;
+    if (d.strictAllowUpdates === undefined) d.strictAllowUpdates = true;
+    if (d.allowListInstallers === undefined) d.allowListInstallers = true;
     if (!d.weeklyWindow) d.weeklyWindow = { enabled: false, day: 0, start: '03:00', minutes: 1 };
     if (!Array.isArray(d.frozenAccounts)) d.frozenAccounts = [];
     d.lists = (d.lists || []).map(l => Object.assign({ exceptions: [] }, l, { strict: normalize(l.strict), exceptions: l.exceptions || [] }));

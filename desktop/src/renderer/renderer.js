@@ -218,6 +218,13 @@ function buildRangeCard(ranges, idx, onChange){
     days.appendChild(el);
   });
   c.appendChild(days);
+  // Quick "every day" / "no days" for the day picker.
+  const dayActs=document.createElement('div'); dayActs.className='pick-actions';
+  const allD=document.createElement('button'); allD.className='btn-outline small'; allD.textContent='Every day';
+  allD.onclick=()=>{ r.days=[0,1,2,3,4,5,6]; onChange(); };
+  const noD=document.createElement('button'); noD.className='btn-outline small'; noD.textContent='Clear days';
+  noD.onclick=()=>{ r.days=[]; onChange(); };
+  dayActs.appendChild(allD); dayActs.appendChild(noD); c.appendChild(dayActs);
   const times=document.createElement('div'); times.className='times';
   const from=document.createElement('input'); from.type='time'; from.value=r.start; from.onchange=()=>{r.start=from.value;};
   const to=document.createElement('input'); to.type='time'; to.value=r.end; to.onchange=()=>{r.end=to.value;};
@@ -343,11 +350,14 @@ async function doEditorSave(){
 // ---- Shared app picker (scroll + tick installed apps) ----
 // Used by the block-list editor and the app allow-list, so neither needs the
 // user to type executable names by hand.
-let picker = { target:null, apps:[], selected:new Set(), manual:[] };
+let picker = { target:null, apps:[], selected:new Set(), manual:[], onSave:null };
 
-function openAppPicker(targetId, title, sub){
+// onSave(list): if given, the button SAVES right away ("Save selected")
+// instead of only filling in the box.
+function openAppPicker(targetId, title, sub, onSave){
   const ta=$(targetId);
-  picker.target=ta;
+  picker.target=ta; picker.onSave=onSave||null;
+  $('appPickerSave').textContent=onSave?'Save selected':'Add selected';
   const lines=ta.value.split('\n').map(s=>s.trim()).filter(Boolean);
   picker.selected=new Set(lines.map(s=>s.toLowerCase()));
   picker.apps=[]; picker.manual=lines;
@@ -387,20 +397,52 @@ function renderPickerList(){
     box.appendChild(row);
   });
 }
-function updatePickerCount(){ $('appPickerCount').textContent=picker.selected.size+' selected'; }
+function updatePickerCount(){
+  $('appPickerCount').textContent=picker.selected.size+' selected';
+  // With a search typed, the buttons act on the matching apps only.
+  const q=$('appPickerSearch').value.trim();
+  $('appPickerAll').textContent=q?'Select all shown':'Select all';
+  $('appPickerNone').textContent=q?'Deselect shown':'Deselect all';
+}
+function pickerShown(){
+  const q=$('appPickerSearch').value.trim().toLowerCase();
+  return picker.apps.filter(a=>!q || a.name.toLowerCase().includes(q) || a.exe.toLowerCase().includes(q));
+}
+$('appPickerAll').onclick=()=>{ pickerShown().forEach(a=>picker.selected.add(a.exe.toLowerCase())); renderPickerList(); updatePickerCount(); };
+$('appPickerNone').onclick=()=>{
+  const q=$('appPickerSearch').value.trim();
+  if(!q){ picker.selected.clear(); picker.manual=[]; }   // also clears typed-in names
+  else pickerShown().forEach(a=>picker.selected.delete(a.exe.toLowerCase()));
+  renderPickerList(); updatePickerCount();
+};
 
-$('appPickerSearch').oninput=renderPickerList;
+$('appPickerSearch').oninput=()=>{ renderPickerList(); updatePickerCount(); };
 $('appPickerClose').onclick=()=>$('appPicker').classList.add('hidden');
 $('appPicker').onclick=(e)=>{ if(e.target===$('appPicker')) $('appPicker').classList.add('hidden'); };
-$('appPickerSave').onclick=()=>{
+$('appPickerSave').onclick=async()=>{
   const chosen=picker.apps.filter(a=>picker.selected.has(a.exe.toLowerCase())).map(a=>a.exe);
   const merged=[...new Set([...picker.manual, ...chosen])];
-  picker.target.value=merged.join('\n');
+  if(picker.onSave){
+    const btn=$('appPickerSave'); btn.disabled=true;
+    try{
+      const ok=await picker.onSave(merged);
+      if(ok===false) return;                 // refused: keep the picker open
+    } finally { btn.disabled=false; }
+  } else {
+    picker.target.value=merged.join('\n');
+    picker.target.dataset.dirty='1';
+  }
   $('appPicker').classList.add('hidden');
 };
 
 $('pickApps').onclick=()=>openAppPicker('listApps','Choose apps to block','Tick the apps to block in this list. Scroll or search to find them.');
-$('chooseAllowedApps').onclick=()=>openAppPicker('allowedApps','Choose apps to allow','Tick the apps allowed to run. Everything else is closed while the allow-list is on.');
+$('chooseAllowedApps').onclick=()=>openAppPicker('allowedApps','Choose apps to allow','Tick the apps allowed to run. Everything else is closed while the allow-list is on.',
+  async(list)=>{
+    const af=state.appFilter||{};
+    const r=await api.setAppFilter(af.enabled, list);
+    if(r && r.error){ alert(r.error); return false; }
+    state=r; delete $('allowedApps').dataset.dirty; renderFilter(); return true;
+  });
 
 // ---- Unlock-method modal ----
 let ucState=null; // { cfg, onSave }
@@ -609,9 +651,9 @@ function renderFilter(){
 
   const af=state.appFilter||{enabled:false, allowedApps:[]};
   $('appToggle').checked=!!af.enabled;
-  if(document.activeElement!==$('allowedApps')) $('allowedApps').value=(af.allowedApps||[]).join('\n');
+  if(document.activeElement!==$('allowedApps') && !$('allowedApps').dataset.dirty) $('allowedApps').value=(af.allowedApps||[]).join('\n');
   $('appHint').textContent = af.enabled
-    ? 'On: only the apps above can run — everything else is closed on sight (StrictBlocker must stay open).'
+    ? 'On: only the apps above can run — everything else is closed on sight, including apps running as administrator (keeps working even with the StrictBlocker window closed).'
     : 'Off: apps run normally (only your block lists apply).';
 
   updateBlockedViews();
@@ -709,12 +751,52 @@ $('appToggle').onchange=async(e)=>{
   if(r.error){ alert(r.error); e.target.checked=!e.target.checked; } else state=r;
   renderFilter();
 };
+$('allowedApps').addEventListener('input',()=>{ $('allowedApps').dataset.dirty='1'; });
 $('saveAllowedApps').onclick=async()=>{
   const list=$('allowedApps').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const af=state.appFilter||{};
   const r=await api.setAppFilter(af.enabled, list);
-  if(r.error){ alert(r.error); } else { state=r; renderFilter(); }
+  if(r.error){ alert(r.error); } else { state=r; delete $('allowedApps').dataset.dirty; renderFilter(); }
 };
+
+// ---- Automatic updates ----
+if($('autoUpdateToggle')){
+  $('autoUpdateToggle').onchange=async(e)=>{ await api.setAutoUpdate(e.target.checked); };
+  // Show background (automatic) updates as they happen.
+  setInterval(async()=>{
+    if(state) $('autoUpdateToggle').checked = state.autoUpdate !== false;
+    let st=null; try{ st=await api.updateStatus(); }catch{}
+    if(!st || Date.now()-(st.t||0) > 10*60000) return;
+    if(st.state==='downloading') $('updateHint').textContent='⬇ Downloading the new version… '+(st.pct!=null?st.pct+'%':'')+(st.attempt>1?' (try '+st.attempt+' of 3)':'');
+    else if(st.state==='error') $('updateHint').textContent='⚠ Update failed: '+(st.err||'unknown error')+'. It will try again in a few minutes.';
+    else if(st.state==='installing') $('updateHint').textContent='Installing the new version… StrictBlocker will close and reopen by itself.';
+  },3000);
+}
+
+// ---- Strict Mode exceptions (loosening switches) ----
+function renderStrictOptions(){
+  if($('requireExtToggle') && state) $('requireExtToggle').checked=!!state.requireExtension;
+  if(!$('optAllowUpdates') || !state) return;
+  $('optAllowUpdates').checked=!!state.strictAllowUpdates;
+  $('optAllowInstallers').checked=!!state.allowListInstallers;
+  if($('optCoolingOff')) $('optCoolingOff').checked=!!state.strictCoolingOff;
+}
+for(const [id,key] of [['optAllowUpdates','strictAllowUpdates'],['optAllowInstallers','allowListInstallers'],['optCoolingOff','strictCoolingOff']]){
+  if(!$(id)) continue;
+  $(id).onchange=async(e)=>{
+    const r=await api.setStrictOptions({[key]:e.target.checked});
+    if(r && r.error){ alert(r.error); e.target.checked=!e.target.checked; return; }
+    state=r; renderStrictOptions(); doCheckUpdate(true);
+  };
+}
+if($('requireExtToggle')) $('requireExtToggle').onchange=async(e)=>{
+  if(e.target.checked && !(state && state.extEverConnected) &&
+     !confirm('The extension has never connected on this PC, so EVERY browser will be closed until it does. Turn this on anyway?')){ e.target.checked=false; return; }
+  const r=await api.setStrictOptions({requireExtension:e.target.checked});
+  if(r && r.error){ alert(r.error); e.target.checked=!e.target.checked; return; }
+  state=r; renderStrictOptions();
+};
+setInterval(renderStrictOptions,3000);
 
 // ---- Updates ----
 async function renderVersion(){
@@ -730,8 +812,13 @@ async function doCheckUpdate(silent){
   if(r.error){ if(hint && !silent) hint.textContent=r.error; return; }
   if(r.updateAvailable){
     if(ib) ib.style.display = r.strictOn ? 'none' : '';
+    const why = {
+      publishedDuringLock: '🔔 Build '+r.latest+' is waiting: it came out after this Strict Mode lock started, so it installs by itself once the lock ends (that rule stops a bypass version made mid-lock).',
+      notAllowed: '🔔 An update is available. Updates are switched off during Strict Mode (Strict Mode tab → Exceptions), so it installs once Strict Mode ends.',
+      noService: '🔔 An update is available, but StrictBlocker\'s protection service isn\'t running. It installs once Strict Mode ends.'
+    };
     if(hint) hint.textContent = r.strictOn
-      ? '🔔 An update is available — turn Strict Mode off (Strict Mode tab) to install it.'
+      ? (why[r.waitReason] || '🔔 An update is available. It installs once Strict Mode ends.')
       : '🔔 An update is available. Click "Update now".';
   } else {
     if(ib) ib.style.display='none';
@@ -744,8 +831,16 @@ if($('installUpdateBtn')) $('installUpdateBtn').onclick=async()=>{
   if(!confirm('Download and install the latest StrictBlocker now? The app will close while it updates.')) return;
   $('updateHint').textContent='Downloading update…';
   const r=await api.installUpdate();
-  if(r && r.error){ $('updateHint').textContent='⚠ '+r.error; }
-  else { $('updateHint').textContent='Installer launched — follow the prompts.'; }
+  if(r && r.error){ $('updateHint').textContent='⚠ '+r.error; return; }
+  if(!(r && r.viaHelper)){ $('updateHint').textContent='Installer launched — follow the prompts.'; return; }
+  // The protection service downloads + installs it; follow along.
+  const t=setInterval(async()=>{
+    let st=null; try{ st=await api.updateStatus(); }catch{}
+    if(!st || st.id!==r.id) return;
+    if(st.state==='downloading') $('updateHint').textContent='Downloading the update… '+(st.pct!=null?st.pct+'%':'');
+    else if(st.state==='installing') $('updateHint').textContent='Installing… StrictBlocker will close and reopen by itself in a minute.';
+    else if(st.state==='error'){ clearInterval(t); $('updateHint').textContent='⚠ Update failed: '+(st.err||'unknown error'); }
+  },1500);
 };
 renderVersion();
 doCheckUpdate(true);
@@ -968,6 +1063,64 @@ if($('adminTeardownBtn')) $('adminTeardownBtn').onclick=async()=>{
 };
 renderAdminLockdown();
 
+// ---- Export to USB ----
+if($('exportCard')){
+  let exporting=false;
+  if(api.onUsbExportProgress) api.onUsbExportProgress((msg)=>{ if(exporting) $('exportStatus').textContent=msg; });
+  $('exportGo').onclick=async()=>{
+    const st=$('exportStatus'), btn=$('exportGo');
+    btn.disabled=true; exporting=true; st.textContent='Exporting…';
+    try{
+      const r=await api.usbExport({ password:$('exportPassword').value, includeInstaller:$('exportInstaller').checked, lockdown:$('exportLockdown').checked });
+      if(!r || r.canceled){ st.textContent=''; return; }
+      if(r.error){ st.textContent='⚠️ '+r.error; return; }
+      $('exportPassword').value='';
+      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null, r.lockdown?(r.adminPwIncluded?'admin lockdown (same password)':'admin lockdown (new PC gets its own password)'):null].filter(Boolean).join(', ')+'.'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
+      renderUsb();
+    } finally { btn.disabled=false; exporting=false; }
+  };
+}
+
+// ---- Sync activity line ----
+async function renderSyncActivity(){
+  if(!$('cloudNowStatus') || !api.cloudActivity) return;
+  let a; try{ a=await api.cloudActivity(); }catch{ return; }
+  if(!a || $('cloudNowStatus').dataset.busy) return;
+  const t=(x)=>new Date(x.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  const parts=[];
+  if(a.sent) parts.push('Last sent '+t(a.sent)+' ('+a.sent.what.join(', ')+')');
+  if(a.received) parts.push('last received '+t(a.received)+' ('+a.received.what.join(', ')+')');
+  $('cloudNowStatus').textContent=(a.error?'⚠ '+a.error+'. ':'')+(parts.join(' · ')||'Nothing sent or received since StrictBlocker started.');
+}
+setInterval(renderSyncActivity,5000); renderSyncActivity();
+
+// ---- Sync now buttons ----
+if($('cloudSendNow')){
+  $('cloudSendNow').onclick=async()=>{ $('cloudNowStatus').textContent='Sending…'; const r=await api.cloudSendNow();
+    $('cloudNowStatus').textContent=r&&r.error?'⚠ '+r.error:'✓ Sent. Your other signed-in devices pick it up within a few seconds (a locked device only takes stricter changes).'; };
+  $('cloudGetNow').onclick=async()=>{ $('cloudNowStatus').textContent='Getting…'; const r=await api.cloudGetNow();
+    $('cloudNowStatus').textContent=r&&r.error?'⚠ '+r.error:'✓ Up to date with your account.'; refresh(); };
+}
+
+// ---- USB stick sync ----
+async function renderUsb(st){
+  if(!$('usbCard') || !api.usbStatus) return;
+  try{ st=st||await api.usbStatus(); }catch{ return; }
+  if(!st) return;
+  $('usbEnabled').checked=st.enabled;
+  let msg;
+  if(st.error) msg='⚠️ '+st.error;
+  else if(st.sticks && st.sticks.length) msg='🟢 Stick plugged in'+(st.lastSync?' · synced '+new Date(st.lastSync).toLocaleTimeString():'');
+  else msg='No sync stick plugged in.'+(st.lastSync?' Last synced '+new Date(st.lastSync).toLocaleString()+'.':'');
+  $('usbStatus').textContent=msg;
+}
+if($('usbCard')){
+  $('usbSetup').onclick=async()=>{ renderUsb(await api.usbSetup()); refresh(); };
+  $('usbSyncNow').onclick=async()=>{ renderUsb(await api.usbSyncNow()); refresh(); };
+  $('usbEnabled').onchange=async()=>renderUsb(await api.usbEnabled($('usbEnabled').checked));
+  renderUsb(); setInterval(()=>renderUsb(),5000);
+}
+
 // ---- Account & sync (Supabase) ----
 const PLAT_ICON={ windows:'🪟', macos:'🍎', android:'📱', ios:'📱', linux:'🐧' };
 async function renderCloud(){
@@ -979,6 +1132,9 @@ async function renderCloud(){
   inn.style.display    = (st.configured && st.signedIn) ? '' : 'none';
   if(st.signedIn){
     $('cloudWho').textContent = st.email || '(account)';
+    const ss=$('cloudSyncSettings');
+    if(ss){ ss.checked = st.syncSettings !== false;
+      ss.onchange=async()=>{ ss.disabled=true; try{ await api.cloudSyncSettings(ss.checked); await refresh(); } finally { ss.disabled=false; } }; }
     let devs=[]; try{ devs=await api.cloudDevices(); }catch{}
     const box=$('cloudDevices');
     const others = devs.filter(d=>!d.isThis).length;

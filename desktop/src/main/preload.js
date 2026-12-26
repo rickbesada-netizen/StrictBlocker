@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getState: () => ipcRenderer.invoke('state:get'),
+  setStrictOptions: (patch) => ipcRenderer.invoke('settings:strictOptions', patch),
 
   // Lists
   saveList: (list) => ipcRenderer.invoke('lists:save', list),
@@ -40,6 +41,8 @@ contextBridge.exposeInMainWorld('api', {
   updateVersion: () => ipcRenderer.invoke('update:version'),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  setAutoUpdate: (on) => ipcRenderer.invoke('update:auto', on),
 
   setStartup: (on) => ipcRenderer.invoke('settings:startup', on),
   setEnforcement: (on) => ipcRenderer.invoke('settings:enforcement', on),
@@ -76,6 +79,16 @@ contextBridge.exposeInMainWorld('api', {
   cloudSend: (type, target) => ipcRenderer.invoke('cloud:send', { type, target }),
   cloudRemoveDevice: (id) => ipcRenderer.invoke('cloud:removeDevice', id),
   cloudRemoveOthers: () => ipcRenderer.invoke('cloud:removeOthers'),
+  cloudSyncSettings: (on) => ipcRenderer.invoke('cloud:syncSettings', on),
+  cloudSendNow: () => ipcRenderer.invoke('cloud:sendNow'),
+  cloudActivity: () => ipcRenderer.invoke('cloud:activity'),
+  cloudGetNow: () => ipcRenderer.invoke('cloud:getNow'),
+  usbStatus: () => ipcRenderer.invoke('usb:status'),
+  usbExport: (opts) => ipcRenderer.invoke('usb:export', opts),
+  onUsbExportProgress: (cb) => ipcRenderer.on('usb:exportProgress', (_e, msg) => cb(msg)),
+  usbSetup: () => ipcRenderer.invoke('usb:setup'),
+  usbSyncNow: () => ipcRenderer.invoke('usb:syncNow'),
+  usbEnabled: (on) => ipcRenderer.invoke('usb:enabled', on),
   cloudSetKeys: (url, anonKey) => ipcRenderer.invoke('cloud:setkeys', { url, anonKey }),
   onCloudChanged: (cb) => ipcRenderer.on('cloud:changed', () => cb())
 });

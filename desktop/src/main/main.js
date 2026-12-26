@@ -17,6 +17,8 @@ const browserwatch = require('./browserwatch');
 const policy = require('./policy');
 const bitlocker = require('./bitlocker');
 const sync = require('./sync');
+const settingsSync = require('./settingsSync');
+const usbSyncMod = require('./usbSync');
 
 // Only ever run ONE instance. A second launch just focuses the first window,
 // instead of a second copy fighting over the hosts file (causes EBUSY).
@@ -82,14 +84,93 @@ function syncableConfig(s) {
   };
 }
 
+// Merge block lists / web filter from another PC into settings object `s`.
+// mode: 'replace' (take theirs), 'union' (keep ours + take/add theirs: first
+// sync) or 'stricter' (locked: only changes that add blocking).
+function mergeListsInto(s, data, mode) {
+  const remote = data.lists || [];
+  const fresh = (rl, o = {}) => ({
+    id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+    exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
+    enabled: (o.enabled !== undefined) ? o.enabled : true, strict: lock.normalize(o.strict)
+  });
+  const byId = new Map((s.lists || []).map(l => [l.id, l]));
+  if (mode === 'stricter') {
+    const merged = (s.lists || []).map(l => {
+      const rl = remote.find(x => x.id === l.id);
+      if (!rl) return l;
+      const cand = Object.assign({}, l, { name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [] });
+      return weakens(l, cand) ? l : cand;
+    });
+    for (const rl of remote) if (!byId.has(rl.id)) merged.push(fresh(rl));
+    s.lists = merged;
+    if (data.adultFilter === true) s.adultFilter = true;
+    const wf = s.webFilter || {};
+    if (data.webFilter && data.webFilter.enabled && !wf.enabled) s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };
+    else if (data.webFilter && wf.enabled && data.webFilter.enabled)
+      s.webFilter = { enabled: true, allowedSites: (wf.allowedSites || []).filter(x => (data.webFilter.allowedSites || []).includes(x)) };
+    return;
+  }
+  const taken = remote.map(rl => fresh(rl, byId.get(rl.id)));
+  if (mode === 'union') {
+    const ids = new Set(remote.map(r => r.id));
+    s.lists = [...(s.lists || []).filter(l => !ids.has(l.id)), ...taken];
+    if (data.adultFilter === true) s.adultFilter = true;
+    if (data.webFilter && data.webFilter.enabled && !(s.webFilter || {}).enabled) s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };
+    return;
+  }
+  s.lists = taken;
+  if (typeof data.adultFilter === 'boolean') s.adultFilter = data.adultFilter;
+  if (data.webFilter) s.webFilter = { enabled: !!data.webFilter.enabled, allowedSites: data.webFilter.allowedSites || [] };
+}
+let newListsSeen = false;   // account has the per-platform "desktopLists" slot
+
 function applyRemoteConfig(data) {
   if (!data) return;
+  // The old shared "configs" row (phones and PCs overwrote each other there)
+  // is ignored once the account has the per-platform list slot.
+  if (newListsSeen && store.get().syncSettings !== false) return;
   // Only apply block lists written by another DESKTOP (ignore the phone's
   // different list shape so it can't mangle desktop lists).
   if (data.source && data.source !== 'desktop') return;
-  // Safety: never let a remote edit weaken a device that is currently locked.
-  if (anyLockOn()) return;
   const s = store.get();
+  // Locked: still take changes that only ADD blocking (new lists, more sites or
+  // apps, filter switched on); never anything that weakens this PC. Anything we
+  // kept that's stricter than the cloud copy gets pushed back up by the sync loop.
+  if (anyLockOn()) {
+    const byIdL = new Map((s.lists || []).map(l => [l.id, l]));
+    const remoteIds = new Set((data.lists || []).map(l => l.id));
+    const merged = (s.lists || []).map(l => {
+      const rl = (data.lists || []).find(x => x.id === l.id);
+      if (!rl) return l;                                   // deleted remotely: keep
+      const cand = Object.assign({}, l, {
+        name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || []
+      });
+      return weakens(l, cand) ? l : cand;
+    });
+    for (const rl of (data.lists || [])) {
+      if (byIdL.has(rl.id)) continue;                      // brand-new list: add it
+      merged.push({ id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+        exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
+        enabled: true, strict: lock.normalize() });
+    }
+    s.lists = merged;
+    if (data.adultFilter === true) s.adultFilter = true;
+    const wf = s.webFilter || {};
+    if (data.webFilter && data.webFilter.enabled && !wf.enabled) {
+      s.webFilter = { enabled: true, allowedSites: data.webFilter.allowedSites || [] };   // switching ON = stricter
+    } else if (data.webFilter && wf.enabled && data.webFilter.enabled) {
+      // allow-list: removing allowed sites is stricter, adding is weaker
+      s.webFilter = { enabled: true, allowedSites: (wf.allowedSites || []).filter(x => (data.webFilter.allowedSites || []).includes(x)) };
+    }
+    applyingRemote = true;
+    store.set(s); try { engine.tick(); } catch (e) {}
+    applyingRemote = false;
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    return true;
+  }
   const byId = new Map((s.lists || []).map(l => [l.id, l]));
   s.lists = (data.lists || []).map(rl => {
     const o = byId.get(rl.id) || {};
@@ -107,6 +188,52 @@ function applyRemoteConfig(data) {
   applyingRemote = false;
   lastPushedJson = JSON.stringify(syncableConfig(store.get()));
   if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+  return true;
+}
+
+let usbSync = null;
+let exportAdminPw = () => '';   // set once the admin helpers are defined
+
+// ---- Settings + Strict Mode sync (shared with the phone) ----
+const settingsTracker = settingsSync.createTracker();
+settingsSync.setListsHooks({
+  snapshot: (s) => { const c = syncableConfig(s); delete c.source; return c; },
+  merge: mergeListsInto,
+  anyLock: () => anyLockOn()
+});
+let settingsPushing = false;
+// Shown under Account & sync so you can see sync actually happening.
+const syncActivity = { sent: null, received: null, error: '' };
+const SECTION_NAMES = { desktopLists: 'block lists', strict: 'Strict Mode', weeklyWindow: 'weekly window',
+  adultFilter: 'adult filter', desktop: 'allow-list & PC settings' };
+
+async function pushSettings(pushBack = []) {
+  if (settingsPushing || !sync.isSignedIn() || store.get().syncSettings === false) return;
+  const built = settingsTracker.buildPatch(store.get(), sync.getDeviceId(), pushBack);
+  if (!built) return;
+  settingsPushing = true;
+  try {
+    if (await sync.mergeSettings(built.patch)) {
+      built.commit();
+      syncActivity.sent = { t: Date.now(), what: Object.keys(built.patch).map(k => SECTION_NAMES[k] || k) };
+      syncActivity.error = '';
+    } else syncActivity.error = (sync.status().lastError || 'Could not reach your account');
+  } finally { settingsPushing = false; }
+}
+
+function applyRemoteSettings(data) {
+  if (!data || store.get().syncSettings === false) return;
+  if (data.desktopLists) newListsSeen = true;
+  const s = store.get();
+  const { changed, pushBack } = settingsTracker.applyRemote(s, data, sync.getDeviceId());
+  if (changed) syncActivity.received = { t: Date.now(), what: Object.keys(data).filter(k => SECTION_NAMES[k] && data[k] && data[k]._by !== sync.getDeviceId()).map(k => SECTION_NAMES[k]) };
+  if (changed) {
+    store.set(s);
+    try { engine.tick(); } catch (e) {}
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+  }
+  // Sections this PC refused (it's stricter) or that the cloud doesn't have yet.
+  pushSettings(pushBack);
 }
 
 // A command from another device (e.g. your phone telling this laptop to lock).
@@ -227,14 +354,45 @@ if (gotLock) app.whenReady().then(() => {
   ensureExtension();
 
   // Optional cloud sync (no-op unless a Supabase project is configured).
-  try { sync.init(store, { onRemoteConfig: applyRemoteConfig, onCommand: handleCommand }, app.getPath('userData')); } catch (e) {}
+  try { sync.init(store, { onRemoteConfig: applyRemoteConfig, onCommand: handleCommand, onRemoteSettings: applyRemoteSettings }, app.getPath('userData')); } catch (e) {}
   setInterval(() => {
     try {
       if (!sync.configured() || applyingRemote) return;
       const j = JSON.stringify(syncableConfig(store.get()));
       if (j !== lastPushedJson) { lastPushedJson = j; sync.pushConfig(JSON.parse(j)); }
     } catch (e) {}
+    pushSettings().catch(() => {});   // Strict Mode / settings changed locally?
   }, 5000);
+  // USB-stick sync: plug a set-up stick in and this PC syncs with it.
+  usbSync = usbSyncMod.create({
+    store,
+    deviceName: require('os').hostname(),
+    listsSnapshot: syncableConfig,
+    applyLists: (data) => {
+      // Locked PCs merge too (only stricter changes are taken).
+      applyRemoteConfig(data);
+      // Unlike a change that CAME from the cloud, lists from the stick must be
+      // uploaded to the account too, so clear the "already pushed" marker.
+      lastPushedJson = '';
+      return true;
+    },
+    onChanged: () => {
+      try { engine.tick(); } catch (e) {}
+      if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    }
+  });
+  setInterval(() => { try { usbSync.tick(); } catch (e) {} }, 4000);
+  // The two Strict Mode exceptions are now ON by default. Existing installs
+  // get them switched on once - but only while unlocked, because switching a
+  // loosening option on during a lock is exactly what the lock forbids.
+  setInterval(() => {
+    try {
+      const s = store.get();
+      if (s.exceptionsDefaultOnV1 || anyLockOn()) return;
+      s.strictAllowUpdates = true; s.allowListInstallers = true; s.exceptionsDefaultOnV1 = true;
+      store.set(s);
+    } catch (e) {}
+  }, 10000);
   setInterval(() => {
     ensureExtension(); // re-assert the force-install policy every 10s
     // Remember the first time the extension connects (unlocks hard enforcement).
@@ -254,6 +412,28 @@ if (gotLock) app.whenReady().then(() => {
     extConnected: extserver.isFresh(180000), // is any browser extension alive?
     extBeats: extserver.beatAges()          // per-browser: ms since last heartbeat
   }));
+
+  // Loosening switches: ON only while Strict Mode is off; OFF any time.
+  ipcMain.handle('settings:strictOptions', (_e, patch = {}) => {
+    const s = store.get();
+    for (const k of ['strictAllowUpdates', 'allowListInstallers']) {
+      if (typeof patch[k] !== 'boolean' || patch[k] === !!s[k]) continue;
+      if (patch[k] && anyLockOn()) return { error: 'Turn Strict Mode off first. Options that loosen it can only be switched on while it\'s off.' };
+      s[k] = patch[k];
+    }
+    // Cooling-off for updates: stricter, so ON any time, OFF only while unlocked.
+    if (typeof patch.strictCoolingOff === 'boolean' && patch.strictCoolingOff !== !!s.strictCoolingOff) {
+      if (!patch.strictCoolingOff && anyLockOn()) return { error: 'Turn Strict Mode off first. This can only be switched off while it\'s off.' };
+      s.strictCoolingOff = patch.strictCoolingOff;
+    }
+    // Stricter switch: ON any time, OFF only while unlocked.
+    if (typeof patch.requireExtension === 'boolean' && patch.requireExtension !== !!s.requireExtension) {
+      if (!patch.requireExtension && anyLockOn()) return { error: 'Turn Strict Mode off first. This can only be switched off while it\'s off.' };
+      s.requireExtension = patch.requireExtension;
+    }
+    store.set(s); try { engine.tick(); } catch (e) {}
+    return { ...store.get() };
+  });
 
   ipcMain.handle('settings:enforcement', (_e, on) => {
     // Can't turn OFF browser enforcement while the global Strict Mode is on.
@@ -566,11 +746,118 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('cloud:status', () => sync.status());
   ipcMain.handle('cloud:signin', (_e, { email, password }) => sync.signIn(email, password));
   ipcMain.handle('cloud:signup', (_e, { email, password }) => sync.signUp(email, password));
-  ipcMain.handle('cloud:signout', () => sync.signOut());
+  ipcMain.handle('cloud:signout', () => { settingsTracker.reset(); return sync.signOut(); });
   ipcMain.handle('cloud:devices', () => sync.listDevices());
   ipcMain.handle('cloud:send', (_e, { type, target }) => sync.sendCommand(type, target));
   ipcMain.handle('cloud:removeDevice', (_e, id) => sync.removeDevice(id));
   ipcMain.handle('cloud:removeOthers', () => sync.removeOtherDevices());
+  // Export StrictBlocker (installer + settings + a one-time sign-in) to a stick.
+  ipcMain.handle('usb:export', async (e, { password, includeInstaller, lockdown } = {}) => {
+    const progress = (msg) => { try { e.sender.send('usb:exportProgress', msg); } catch (err) {} };
+    progress('Checking your password…');
+    let account = null;
+    if (sync.isSignedIn()) {             // check the password BEFORE picking a drive
+      const c = await sync.createStickSignIn(password);
+      if (c.error) return { error: c.error };
+      account = c.account;
+    }
+    const r = await dialog.showOpenDialog(win, { title: 'Pick your USB stick', buttonLabel: 'Export here', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    const root = r.filePaths[0];
+    try {
+      const dir = usbSync.setup(root);
+      // One-time setup for the next PC: sign-in + "lock down admin like this PC".
+      // Reuses THIS PC's sealed admin password (the one you already saved), so
+      // every PC has the same admin password. Deleted from the stick once used.
+      const s0 = store.get();
+      const adminPw = (lockdown !== false && s0.adminLockdownDone) ? exportAdminPw() : '';
+      fs.writeFileSync(path.join(dir, 'setup.json'), JSON.stringify({
+        v: 1, from: os.hostname(), createdAt: Date.now(),
+        account: account || null,
+        lockdown: lockdown !== false,
+        adminAccount: s0.adminAccount || 'AppBlockerAdmin',
+        adminPassword: adminPw
+      }));
+      fs.writeFileSync(path.join(root, 'START HERE - StrictBlocker.txt'),
+        'To set StrictBlocker up on another PC:\r\n' +
+        '1. Plug this stick into the PC.\r\n' +
+        '2. Run StrictBlocker-Setup.exe from the stick.\r\n' +
+        '3. Open StrictBlocker with the stick still plugged in.\r\n' +
+        (account ? '   It signs in to ' + account.email + ' and loads all your settings.\r\n' : '   It loads all your settings from the stick.\r\n') +
+        '\r\nThe sign-in on this stick works once. Export again for each new PC.\r\n');
+    } catch (e) { return { error: 'Could not write to the stick: ' + (e.message || e) }; }
+    let installer = false, installerError = '';
+    if (includeInstaller !== false) {
+      try {
+        const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
+        const exe = data.exe || 'StrictBlocker-Setup-' + (data.version || app.getVersion()) + '.exe';
+        // Download to the PC first (fast, reliable), check it's complete, THEN
+        // copy to the stick. Writing a download straight to a slow stick left
+        // half-finished "StrictBlocker-Setup.exe.part" files behind.
+        const local = path.join(os.tmpdir(), 'StrictBlocker-Export-Setup.exe');
+        progress('Downloading the installer…');
+        const expected = await downloadTo(UPDATE_BASE + '/' + exe, local);
+        const got = fs.statSync(local).size;
+        if (expected && got !== expected) throw new Error('download incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and export again.');
+        const part = path.join(root, 'StrictBlocker-Setup.exe.part');
+        // Stream the copy (never copyFileSync: an 80 MB copy to a slow stick froze
+        // the whole app as "Not Responding") and report progress as it goes.
+        await new Promise((resolve, reject) => {
+          const total = got; let done = 0, lastPct = -1;
+          const rd = fs.createReadStream(local), wr = fs.createWriteStream(part);
+          rd.on('data', (chunk) => {
+            done += chunk.length;
+            const pct = Math.floor(done * 100 / total);
+            if (pct !== lastPct) { lastPct = pct; progress('Copying the installer to the stick… ' + pct + '%'); }
+          });
+          rd.on('error', reject); wr.on('error', reject); wr.on('finish', resolve);
+          rd.pipe(wr);
+        });
+        progress('Finishing…');
+        if (fs.statSync(part).size !== got) throw new Error('copying to the stick failed. Is it full or was it unplugged?');
+        fs.renameSync(part, path.join(root, 'StrictBlocker-Setup.exe'));
+        try { fs.unlinkSync(local); } catch (e) {}
+        installer = true;
+      } catch (e) { installerError = String(e.message || e); }
+      // Never leave a half-finished file on the stick.
+      try { fs.unlinkSync(path.join(root, 'StrictBlocker-Setup.exe.part')); } catch (e) {}
+    }
+    return { ok: true, root, installer, installerError, signedIn: !!account, email: account && account.email,
+      lockdown: lockdown !== false, adminPwIncluded: !!(lockdown !== false && store.get().adminLockdownDone) };
+  });
+  ipcMain.handle('usb:status', () => usbSync ? usbSync.status() : null);
+  ipcMain.handle('usb:setup', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Pick your USB stick', buttonLabel: 'Use this drive', properties: ['openDirectory']
+    });
+    if (r.canceled || !r.filePaths.length) return usbSync.status();
+    try { usbSync.setup(r.filePaths[0]); } catch (e) { return { ...usbSync.status(), error: String(e.message || e) }; }
+    return usbSync.status();
+  });
+  ipcMain.handle('usb:syncNow', () => { try { usbSync.syncNow(); } catch (e) {} return usbSync.status(); });
+  ipcMain.handle('usb:enabled', (_e, on) => { const s = store.get(); s.usbSyncEnabled = !!on; store.set(s); return usbSync.status(); });
+  // "Send this PC's blocks & Strict Mode to my account" / "Get them from my account".
+  ipcMain.handle('cloud:activity', () => syncActivity);
+  ipcMain.handle('cloud:sendNow', async () => {
+    if (!sync.isSignedIn()) return { error: 'Sign in first.' };
+    { const s = store.get(); if (s.syncSettings === false) { s.syncSettings = true; store.set(s); } }
+    settingsTracker.reset();
+    await pushSettings([...settingsSync.SECTIONS]);
+    return { ok: true };
+  });
+  ipcMain.handle('cloud:getNow', async () => {
+    if (!sync.isSignedIn()) return { error: 'Sign in first.' };
+    { const s = store.get(); if (s.syncSettings === false) { s.syncSettings = true; store.set(s); } }
+    settingsTracker.reset();
+    await sync.pullSettings();
+    return { ok: true };
+  });
+  ipcMain.handle('cloud:syncSettings', async (_e, on) => {
+    const s = store.get(); s.syncSettings = !!on; store.set(s);
+    settingsTracker.reset();
+    if (on) { await sync.pullSettings(); await pushSettings(); }
+    return sync.status();
+  });
   ipcMain.handle('cloud:setkeys', (_e, { url, anonKey }) => {
     const s = store.get(); s.cloudUrl = (url || '').trim(); s.cloudAnonKey = (anonKey || '').trim(); store.set(s);
     return { ok: true, restart: true };
@@ -600,8 +887,10 @@ if (gotLock) app.whenReady().then(() => {
         res.resume(); return resolve(downloadTo(res.headers.location, dest, redirects + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const expected = Number(res.headers['content-length']) || 0;
       const f = fs.createWriteStream(dest);
-      res.pipe(f); f.on('finish', () => f.close(() => resolve(dest))); f.on('error', reject);
+      res.on('error', reject); res.on('aborted', () => reject(new Error('download interrupted')));
+      res.pipe(f); f.on('finish', () => f.close(() => resolve(expected))); f.on('error', reject);
     }).on('error', reject);
   });
 
@@ -610,12 +899,23 @@ if (gotLock) app.whenReady().then(() => {
     return { version: b.version || app.getVersion(), build: b.build || 0 };
   });
 
+  const helperUp = () => { const hb = readAdminJson('helper-alive.json'); return !!(hb && hb.t && Date.now() - hb.t < 15000); };
+  ipcMain.handle('update:status', () => readAdminJson('update-status.json'));
   ipcMain.handle('update:check', async () => {
     const cur = currentBuildInfo();
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const latest = Number(data.build) || 0;
-      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: anyLockOn() };
+      const sx = store.get();
+      const lockedNow = anyLockOn();
+      // Why it can't install right now (shown on the Updates card).
+      let waitReason = '';
+      if (lockedNow) {
+        if (!sx.strictAllowUpdates) waitReason = 'notAllowed';
+        else if (sx.strictCoolingOff && lock.isOn(sx.strict) && !(Date.parse(data.time || '') < (sx.strict.activatedAt || 0))) waitReason = 'publishedDuringLock';
+        else if (!helperUp()) waitReason = 'noService';
+      }
+      return { current: Number(cur.build) || 0, latest, updateAvailable: latest > (Number(cur.build) || 0), strictOn: !!waitReason, waitReason };
     } catch (e) {
       return { current: Number(cur.build) || 0, latest: null, error: 'Could not reach the update server (no internet?).', strictOn: anyLockOn() };
     }
@@ -623,20 +923,80 @@ if (gotLock) app.whenReady().then(() => {
 
   ipcMain.handle('update:install', async () => {
     if (process.platform !== 'win32') return { error: 'Windows only' };
-    // Hard gate: no updating while anything is locked - keeps this from being a
-    // way around Strict Mode.
+    // Preferred path: the protection service (SYSTEM) downloads + installs the
+    // official update itself. Works during Strict Mode and as a Standard user
+    // (admin lockdown) - updating is allowed, only uninstalling is blocked.
+    const hb = readAdminJson('helper-alive.json');
+    if (anyLockOn() && !store.get().strictAllowUpdates) return { error: 'Updates are locked while Strict Mode is on. (You can allow them in the Strict Mode tab while it\'s off.)' };
+    if (hb && hb.t && Date.now() - hb.t < 15000) return startHelperUpdate();
+    return installWithInstaller();
+  });
+
+  // Ask the protection service (SYSTEM) to download + silently install the
+  // official update; a small watcher reopens StrictBlocker afterwards.
+  function startHelperUpdate() {
+    {
+      const id = 'up-' + Date.now();
+      fs.writeFileSync(adminFile('update-request.json'), JSON.stringify({ id, t: Date.now() }));
+      // Reopen StrictBlocker in this account once the new version is in (the
+      // installer closes this window; a silent SYSTEM install can't reopen it).
+      const exePath = process.execPath.replace(/'/g, "''");
+      const status = adminFile('update-status.json').replace(/'/g, "''");
+      const ps = "$end=(Get-Date).AddMinutes(15); while((Get-Date) -lt $end){ Start-Sleep 5; " +
+        "try { $s = Get-Content -Raw '" + status + "' | ConvertFrom-Json } catch { continue }; " +
+        "if($s.id -eq '" + id + "' -and $s.state -eq 'error'){ break }; " +
+        "if($s.id -eq '" + id + "' -and $s.state -eq 'done'){ Start-Sleep 3; if(-not (Get-Process StrictBlocker -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 -and $_.MainWindowHandle -ne 0 })){ Start-Process '" + exePath + "' }; break } }";
+      try { require('child_process').spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch (e) {}
+      return { ok: true, viaHelper: true, id };
+    }
+  }
+
+  async function installWithInstaller() {
+    // No protection service: the normal installer (asks for admin rights).
     if (anyLockOn()) return { error: 'Turn Strict Mode off first (Strict Mode tab), then update.' };
     try {
       const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
       const exe = data.exe || 'StrictBlocker-Setup-' + (data.version || app.getVersion()) + '.exe';
       const dest = path.join(os.tmpdir(), 'StrictBlocker-Update.exe');
-      await downloadTo(UPDATE_BASE + '/' + exe, dest);
+      const expected = await downloadTo(UPDATE_BASE + '/' + exe, dest);
+      const got = fs.statSync(dest).size;
+      if (expected && got !== expected) return { error: 'The download was incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and try again.' };
       app.isQuitting = true;
       await shell.openPath(dest);           // runs the installer (UAC prompts)
       setTimeout(() => app.quit(), 1500);   // quit so it can replace the files
       return { ok: true };
     } catch (e) { return { error: String(e.message || e) }; }
-  });
+  }
+
+  // ----- Automatic updates (Settings > Updates, on by default) -----
+  // Checks every 3 minutes (first check 10 seconds after start) and installs a
+  // newer build silently through the protection service - no installer
+  // windows, no admin password. Obeys the Strict Mode rules: during a lock it
+  // only installs if "Allow StrictBlocker updates during Strict Mode" is on and
+  // the build was published before the lock started.
+  const autoTried = {};
+  async function autoUpdateTick() {
+    try {
+      if (process.platform !== 'win32') return;
+      const s = store.get();
+      if (s.autoUpdate === false || !helperUp()) return;
+      const data = JSON.parse((await httpsGet(UPDATE_BASE + '/version.json')).toString('utf8'));
+      const latest = Number(data.build) || 0;
+      if (latest <= (Number(currentBuildInfo().build) || 0)) return;
+      if (anyLockOn()) {
+        if (!s.strictAllowUpdates) return;
+        if (s.strictCoolingOff && lock.isOn(s.strict) && !(Date.parse(data.time || '') < (s.strict.activatedAt || 0))) return;
+      }
+      if (autoTried[latest] && Date.now() - autoTried[latest] < 10 * 60000) return;   // just tried (retry after 10 min)
+      const st = readAdminJson('update-status.json');
+      if (st && (st.state === 'downloading' || st.state === 'installing') && Date.now() - (st.t || 0) < 10 * 60000) return;
+      autoTried[latest] = Date.now();
+      startHelperUpdate();
+    } catch (e) {}
+  }
+  setTimeout(autoUpdateTick, 10 * 1000);
+  setInterval(autoUpdateTick, 3 * 60 * 1000);   // tiny version.json check
+  ipcMain.handle('update:auto', (_e, on) => { const s = store.get(); s.autoUpdate = !!on; store.set(s); if (on) autoUpdateTick(); return !!on; });
 
   // ----- Admin lockdown (Option A) -----
   // The SYSTEM helper creates a sealed Administrator account, drops the daily
@@ -683,6 +1043,98 @@ if (gotLock) app.whenReady().then(() => {
     } catch (e) { res(''); }
   });
 
+  exportAdminPw = () => readAppPw(store.get());
+
+  // ----- New PC set up from an exported USB stick -----
+  // When a stick with setup.json is plugged in and this PC isn't set up yet,
+  // ask ONCE ("Set it up" / "Not now") and then do everything: accept the
+  // setup disclosure, sign in to the account, and lock down Windows admin with
+  // the same admin password as the exporting PC. Asking first matters: admin
+  // lockdown turns this Windows account into a Standard user.
+  const askedSticks = new Set();
+  let stickSetupBusy = false;
+  const helperAlive = () => { const hb = readAdminJson('helper-alive.json'); return !!(hb && hb.t && Date.now() - hb.t < 15000); };
+  const waitFor = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise(r => setTimeout(r, 1000)); } return !!fn(); };
+
+  async function runStickSetup(dir, setup) {
+    const f = path.join(dir, 'setup.json');
+    const st = store.get();
+    const needSignIn = !!(setup.account && !sync.isSignedIn() && sync.configured());
+    const needLockdown = !!(process.platform === 'win32' && setup.lockdown && !st.adminLockdownDone);
+    if (!needSignIn && !needLockdown) return;
+    const key = setup.createdAt + ':' + (setup.account ? setup.account.email : '');
+    if (askedSticks.has(key)) return;
+    askedSticks.add(key);
+
+    const lines = [];
+    if (needSignIn) lines.push('• Sign in to ' + setup.account.email + ' and keep this PC in sync with it');
+    lines.push('• Load the block lists, Strict Mode and settings from the stick');
+    if (needLockdown) lines.push('• Lock down admin: this Windows account (' + currentUser() + ') becomes a Standard user, and a sealed "' +
+      (setup.adminAccount || 'AppBlockerAdmin') + '" admin account is created' +
+      (setup.adminPassword ? ' with the same admin password as ' + (setup.from || 'your other PC') : '') + '.');
+    if (win && !win.isDestroyed()) showWindow();
+    const r = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['Set it up', 'Not now'], defaultId: 0, cancelId: 1,
+      title: 'Set up StrictBlocker from USB',
+      message: 'Set this PC up like ' + (setup.from || 'your other PC') + '?',
+      detail: lines.join('\n') + '\n\nBy continuing you accept StrictBlocker\'s setup disclosure.'
+    });
+    if (r.response !== 0) return;
+
+    { const s = store.get(); s.consentAccepted = true; store.set(s); }
+    const done = [];
+    let lockdownFailed = false;
+    if (needSignIn) {
+      const sr = await sync.signInWithStick(setup.account);
+      done.push(sr.ok ? '✓ Signed in to ' + sr.email : '✗ Sign-in failed: ' + sr.error + ' (sign in from Settings → Account & sync)');
+    }
+    if (needLockdown) {
+      let pw = setup.adminPassword || '';
+      let generated = false;
+      if (!pw) { pw = require('crypto').randomBytes(15).toString('base64').replace(/[+/=]/g, 'x'); generated = true; }
+      if (!(await waitFor(helperAlive, 60000))) {
+        lockdownFailed = true;
+        done.push('✗ Admin lockdown: the protection service isn\'t running yet. Unplug the stick and plug it back in in a minute to try again.');
+      } else {
+        const id = 'ld-' + Date.now();
+        const cmd = [{ id, type: 'lockdown', account: setup.adminAccount || 'AppBlockerAdmin', demoteUser: currentUser(), demoteSid: await currentUserSid(), password: pw }];
+        fs.writeFileSync(adminFile('admin-queue.json'), JSON.stringify(cmd));
+        { const s = store.get(); s.adminAccount = setup.adminAccount || 'AppBlockerAdmin'; sealPwForApp(s, pw); store.set(s); }
+        const ok = await waitFor(() => { const res = readAdminJson('admin-result.json'); return res && res.id === id; }, 45000);
+        const res = readAdminJson('admin-result.json');
+        if (ok && res && res.ok) {
+          const s = store.get(); s.adminLockdownDone = true; s.adminRestored = false; store.set(s);
+          done.push('✓ Admin locked down. ' + (generated
+            ? 'New admin password: ' + pw + '  (write it down; it is also under Settings → Admin lockdown → Show, while Strict Mode is off)'
+            : 'The admin password is the same as on ' + (setup.from || 'your other PC') + '.') + ' Sign out and back in once to finish.');
+        } else {
+          lockdownFailed = true;
+          done.push('✗ Admin lockdown didn\'t finish' + (res && (res.err || res.error) ? ': ' + (res.err || res.error) : '') + '. Unplug the stick and plug it back in to try again, or use Settings → Admin lockdown.');
+        }
+      }
+    }
+    // The secrets on the stick are single-use: remove them now - except, if
+    // lockdown failed, keep its part (admin password) so re-plugging retries.
+    try {
+      if (lockdownFailed) fs.writeFileSync(f, JSON.stringify(Object.assign({}, setup, { account: null })));
+      else fs.unlinkSync(f);
+    } catch (e) {}
+    if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+    await dialog.showMessageBox(win, { type: 'info', title: 'StrictBlocker', message: 'This PC is set up', detail: done.join('\n\n') || 'Settings loaded from the stick.' });
+  }
+
+  setInterval(async () => {
+    if (stickSetupBusy || !usbSync) return;
+    const sticks = usbSync.sticks();
+    if (!sticks.length) { askedSticks.clear(); return; }   // unplugged: re-plugging asks again
+    for (const dir of sticks) {
+      let setup; try { setup = JSON.parse(fs.readFileSync(path.join(dir, 'setup.json'), 'utf8')); } catch (e) { continue; }
+      stickSetupBusy = true;
+      try { await runStickSetup(dir, setup); } catch (e) {} finally { stickSetupBusy = false; }
+      break;
+    }
+  }, 4000);
+
   // Everything the setup/recovery UI needs in one call.
   ipcMain.handle('admin:info', () => {
     if (process.platform !== 'win32') return { supported: false };
@@ -711,7 +1163,8 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('admin:lockdown', async (_e, { account, password } = {}) => {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     const s = store.get();
-    if (lock.isOn(s.strict)) return { ok: false, error: 'Turn Strict Mode off before changing admin setup.' };
+    // First-time lockdown only makes things stricter, so it's allowed during a lock.
+    if (lock.isOn(s.strict) && s.adminLockdownDone) return { ok: false, error: 'Turn Strict Mode off before changing admin setup.' };
     const name = (account || 'AppBlockerAdmin').trim();
     const sid = await currentUserSid();
     const id = 'ld-' + Date.now();

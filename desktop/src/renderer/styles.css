@@ -41,6 +41,7 @@ textarea { resize:vertical; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
 .chips .pick { background:var(--card2); border:1px solid var(--line); border-radius:14px; padding:6px 10px; font-size:12px; cursor:pointer; }
 .days { display:flex; gap:6px; margin:8px 0; }
+.pick-actions { display:flex; gap:8px; margin:8px 0; }
 .day { flex:1; text-align:center; padding:8px 0; border:1px solid var(--line); border-radius:8px; cursor:pointer; font-size:13px; color:var(--muted); }
 .day.on { background:var(--accent); color:#fff; border-color:var(--accent); }
 .times { display:flex; gap:10px; }

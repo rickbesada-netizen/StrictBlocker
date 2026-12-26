@@ -52,14 +52,20 @@ async function applyWindows(enabled) {
       await run('reg', ['delete', key, '/v', '1', '/f']);
     }
   }
-  // Firefox (only once an AMO URL is configured).
+  // Firefox (only once an AMO URL is configured). Written the way Mozilla
+  // documents it - a JSON "ExtensionSettings" value - to BOTH the user's policy
+  // key (always writable, also for a Standard user after admin lockdown) and
+  // the machine key (works when we have admin rights / from the helper).
+  // Before, it only went to HKLM as sub-keys: a Standard user can't write
+  // HKLM, so Firefox never got the rule and never installed the extension.
   if (FF_XPI_URL) {
-    const fk = 'HKLM\\SOFTWARE\\Policies\\Mozilla\\Firefox\\ExtensionSettings\\' + FF_ID;
-    if (enabled) {
-      await run('reg', ['add', fk, '/v', 'installation_mode', '/t', 'REG_SZ', '/d', 'force_installed', '/f']);
-      await run('reg', ['add', fk, '/v', 'install_url', '/t', 'REG_SZ', '/d', FF_XPI_URL, '/f']);
-    } else {
-      await run('reg', ['delete', fk, '/f']);
+    const json = JSON.stringify({ [FF_ID]: { installation_mode: 'force_installed', install_url: FF_XPI_URL } });
+    for (const root of ['HKCU', 'HKLM']) {
+      const ff = root + '\\SOFTWARE\\Policies\\Mozilla\\Firefox';
+      // remove the old sub-key layout
+      await run('reg', ['delete', ff + '\\ExtensionSettings', '/f']);
+      if (enabled) await run('reg', ['add', ff, '/v', 'ExtensionSettings', '/t', 'REG_MULTI_SZ', '/d', json, '/f']);
+      else await run('reg', ['delete', ff, '/v', 'ExtensionSettings', '/f']);
     }
   }
 }
@@ -71,6 +77,17 @@ async function applyMac(enabled) {
       await run('defaults', ['write', d, 'ExtensionInstallForcelist', '-array', FORCE_VALUE]);
     } else {
       await run('defaults', ['delete', d, 'ExtensionInstallForcelist']);
+    }
+  }
+  // Firefox on macOS reads its policies from org.mozilla.firefox once
+  // EnterprisePoliciesEnabled is set.
+  if (FF_XPI_URL) {
+    if (enabled) {
+      await run('defaults', ['write', 'org.mozilla.firefox', 'EnterprisePoliciesEnabled', '-bool', 'TRUE']);
+      await run('defaults', ['write', 'org.mozilla.firefox', 'ExtensionSettings', '-dict-add', FF_ID,
+        `<dict><key>installation_mode</key><string>force_installed</string><key>install_url</key><string>${FF_XPI_URL}</string></dict>`]);
+    } else {
+      await run('defaults', ['delete', 'org.mozilla.firefox', 'ExtensionSettings']);
     }
   }
 }

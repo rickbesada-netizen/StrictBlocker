@@ -64,6 +64,11 @@ data class BlockList(
     // Returns what matched (a domain or a quoted keyword) or null if the
     // address isn't blocked by this list.
     fun blockedAddressRule(host: String, addressText: String): String? {
+        // File downloads from Messenger/Facebook pass through these addresses
+        // (a redirect, then the file host). They show no feed or content, so
+        // they're never blocked - facebook.com itself stays blocked. Checked
+        // before keywords, since the redirect's address contains "facebook".
+        if (DOWNLOAD_PASSTHROUGH.any { hostMatches(host, it) }) return null
         matchingKeyword(addressText)?.let { return "\"$it\"" }
         return if (allowMode) {
             // Explicitly allowed sites always pass.
@@ -105,6 +110,15 @@ data class BlockList(
     companion object {
         const val QUICK_ID = "quick"
         val ALL_DAYS: Set<Int> = (Calendar.SUNDAY..Calendar.SATURDAY).toSet()
+
+        // Download-only addresses that stay reachable even when Facebook is
+        // blocked, so Messenger attachments (PDFs, documents) can be saved:
+        //   l.facebook.com / lm.facebook.com / l.messenger.com - link redirect
+        //   lookaside.fbsbx.com / cdn.fbsbx.com - where the files are stored
+        val DOWNLOAD_PASSTHROUGH = setOf(
+            "l.facebook.com", "lm.facebook.com", "l.messenger.com",
+            "lookaside.fbsbx.com", "cdn.fbsbx.com"
+        )
 
         fun hostMatches(host: String, domain: String): Boolean =
             host == domain || host.endsWith(".$domain")
