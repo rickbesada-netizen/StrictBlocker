@@ -61,14 +61,54 @@ function snapshot(s, section) {
     const w = s.weeklyWindow || {};
     return { enabled: !!w.enabled, day: Number(w.day) || 0, start: w.start || '03:00', minutes: Math.max(1, Number(w.minutes) || 1) };
   }
-  if (section === 'adultFilter') return { enabled: !!s.adultFilter };
+  if (section === 'adultFilter') return { enabled: !!s.adultFilter, strict: lockOut(s.adultStrict) };
   const af = s.appFilter || {};
   return {
     strictBrowserEnforcement: s.strictBrowserEnforcement !== false,
     strictAllowUpdates: !!s.strictAllowUpdates,
     allowListInstallers: !!s.allowListInstallers,
+    extensionEnabled: s.extensionEnabled !== false,
+    requireExtension: !!s.requireExtension,
+    strictCoolingOff: !!s.strictCoolingOff,
+    autoUpdate: s.autoUpdate !== false,
+    launchOnStartup: s.launchOnStartup !== false,
     appFilter: { enabled: !!af.enabled, allowedApps: [...(af.allowedApps || [])].sort() }
   };
+}
+
+// A lock (per-list or the adult filter's own) in the shape that syncs.
+function lockOut(l) {
+  const st = lock.normalize(l);
+  return {
+    enabled: !!st.enabled, activatedAt: st.enabled ? (st.activatedAt || 0) : 0,
+    methods: [...(st.methods || [])].sort(), timerMinutes: Number(st.waitMinutes) || 0,
+    cooldownSeconds: Number(st.cooldownSeconds) || 0, passwordHash: st.passwordHash || '',
+    ranges: cleanRanges(st.ranges)
+  };
+}
+// Merge a remote lock into a local one. Turning ON always syncs; turning OFF
+// only when this PC could unlock it itself right now. Returns { lock, refused }.
+function mergeLock(s, local, r) {
+  const st = lock.normalize(local);
+  if (!r || typeof r !== 'object') return { lock: st, refused: false };
+  const cfg = (x) => Object.assign(x, {
+    methods: Array.isArray(r.methods) ? r.methods.map(String) : x.methods,
+    waitMinutes: r.timerMinutes != null ? Math.max(0, Number(r.timerMinutes) || 0) : x.waitMinutes,
+    cooldownSeconds: r.cooldownSeconds != null ? Math.max(0, Number(r.cooldownSeconds) || 0) : x.cooldownSeconds,
+    passwordHash: typeof r.passwordHash === 'string' ? r.passwordHash : x.passwordHash,
+    ranges: Array.isArray(r.ranges) ? cleanRanges(r.ranges) : x.ranges
+  });
+  if (!st.enabled && r.enabled) { cfg(st); st.enabled = true; st.activatedAt = Number(r.activatedAt) || Date.now(); st.cooldownStartedAt = 0; return { lock: st, refused: false }; }
+  if (!st.enabled && !r.enabled) { cfg(st); return { lock: st, refused: false }; }
+  if (st.enabled && r.enabled) {
+    const localEnd = (st.activatedAt || 0) + (st.waitMinutes || 0) * 60000;
+    const remoteEnd = (Number(r.activatedAt) || 0) + (Number(r.timerMinutes) || 0) * 60000;
+    if (remoteEnd > localEnd && (st.methods || []).includes('timer')) { st.activatedAt = Number(r.activatedAt) || st.activatedAt; st.waitMinutes = Number(r.timerMinutes) || 0; }
+    return { lock: st, refused: false };
+  }
+  if (!localUnlockAllowed(s, Date.now(), st)) return { lock: st, refused: true };
+  st.enabled = false; st.activatedAt = 0; st.cooldownStartedAt = 0; cfg(st);
+  return { lock: st, refused: false };
 }
 
 function weeklyClosed(s) {
@@ -76,11 +116,11 @@ function weeklyClosed(s) {
   return !!(w && w.enabled && !weekly.withinWeeklyWindow(w));
 }
 
-// Could this PC turn Strict Mode off by itself right now? (Password / cooldown
+// Could this PC turn this lock off by itself right now? (Password / cooldown
 // / charger were already satisfied on the device that unlocked.)
-function localUnlockAllowed(s, now = Date.now()) {
+function localUnlockAllowed(s, now = Date.now(), which) {
   if (weeklyClosed(s)) return false;
-  const st = lock.normalize(s.strict);
+  const st = lock.normalize(which || s.strict);
   const m = st.methods || [];
   if (m.includes('timer') && now < (st.activatedAt || 0) + (st.waitMinutes || 0) * 60000) return false;
   if (m.includes('schedule') && (st.ranges || []).length && lock.withinOwnSchedule(st, new Date(now))) return false;
@@ -138,7 +178,14 @@ function apply(s, section, r, opts = {}) {
       start: r.start || '03:00', minutes: Math.max(1, Number(r.minutes) || 1)
     };
   } else if (section === 'adultFilter') {
-    if (!r.enabled && s.adultFilter && locked) refused = true;
+    // The filter's own lock first: if it comes off here too, so may the filter.
+    if (r.strict) {
+      const m = mergeLock(s, s.adultStrict, r.strict);
+      s.adultStrict = m.lock;
+      if (m.refused) refused = true;
+    }
+    const adultLocked = locked || lock.isOn(s.adultStrict);
+    if (!r.enabled && s.adultFilter && adultLocked) refused = true;
     else s.adultFilter = !!r.enabled;
   } else if (section === 'desktop') {
     if (typeof r.strictBrowserEnforcement === 'boolean') {
@@ -150,6 +197,13 @@ function apply(s, section, r, opts = {}) {
       if (typeof r[k] !== 'boolean' || r[k] === !!s[k]) continue;
       if (locked && r[k]) refused = true; else s[k] = r[k];
     }
+    // Protection switches: a locked PC only accepts them being turned ON.
+    for (const k of ['extensionEnabled', 'requireExtension', 'strictCoolingOff', 'launchOnStartup']) {
+      const cur = (k === 'extensionEnabled' || k === 'launchOnStartup') ? s[k] !== false : !!s[k];
+      if (typeof r[k] !== 'boolean' || r[k] === cur) continue;
+      if (locked && !r[k]) refused = true; else s[k] = r[k];
+    }
+    if (typeof r.autoUpdate === 'boolean') s.autoUpdate = r.autoUpdate;
     if (r.appFilter) {
       const cur = s.appFilter || { enabled: false, allowedApps: [] };
       const next = { enabled: !!r.appFilter.enabled, allowedApps: r.appFilter.allowedApps || [] };
@@ -211,4 +265,4 @@ function createTracker() {
   };
 }
 
-module.exports = { SECTIONS, snapshot, apply, canon, localUnlockAllowed, createTracker, setListsHooks };
+module.exports = { lockOut, mergeLock, SECTIONS, snapshot, apply, canon, localUnlockAllowed, createTracker, setListsHooks };

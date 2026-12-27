@@ -114,6 +114,7 @@ object SettingsSync {
         put("breakMinutes", AppSettings.breakMinutes(c))
         put("breaksPerDay", AppSettings.breaksPerDay(c))
         put("startupLockSeconds", AppSettings.startupLockSeconds(c))
+        put("allowSelfUpdate", StrictOptionsStore.isAllowSelfUpdate(c))
     }
 
     // Android TimeRange (Calendar days 1..7, minutes) <-> shared (0..6, "HH:MM").
@@ -289,6 +290,13 @@ object SettingsSync {
         flag("blockReinstalledApps", StrictOptionsStore.isBlockReinstalledApps(c)) { StrictOptionsStore.setBlockReinstalledApps(c, it) }
         flag("blockVirtualBrowsers", VirtualBrowserStore.isEnabled(c)) { VirtualBrowserStore.setEnabled(c, it) }
         flag("blockUnsupportedBrowsers", AdultBlockStore.blockUnsupportedBrowsers(c)) { AdultBlockStore.setBlockUnsupportedBrowsers(c, it) }
+
+        // Loosening switch: while locked it may only be turned OFF.
+        r.bool("allowSelfUpdate")?.let { v ->
+            if (v != StrictOptionsStore.isAllowSelfUpdate(c)) {
+                if (locked && v) refusedAny = true else StrictOptionsStore.setAllowSelfUpdate(c, v)
+            }
+        }
 
         r.str("blockMessage")?.let { if (it != AppSettings.blockMessage(c)) AppSettings.setBlockMessage(c, it) }
 

@@ -75,7 +75,8 @@ function syncableConfig(s) {
     source: 'desktop',
     lists: (s.lists || []).map(l => ({
       id: l.id, name: l.name, websites: l.websites || [], apps: l.apps || [],
-      exceptions: l.exceptions || [], scheduleEnabled: !!l.scheduleEnabled, ranges: l.ranges || []
+      exceptions: l.exceptions || [], scheduleEnabled: !!l.scheduleEnabled, ranges: l.ranges || [],
+      enabled: l.enabled !== false, strict: settingsSync.lockOut(l.strict)
     })),
     adultFilter: !!s.adultFilter,
     webFilter: { enabled: !!(s.webFilter && s.webFilter.enabled), allowedSites: (s.webFilter && s.webFilter.allowedSites) || [] }
@@ -89,19 +90,33 @@ function syncableConfig(s) {
 // sync) or 'stricter' (locked: only changes that add blocking).
 function mergeListsInto(s, data, mode) {
   const remote = data.lists || [];
-  const fresh = (rl, o = {}) => ({
-    id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
-    exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
-    enabled: (o.enabled !== undefined) ? o.enabled : true, strict: lock.normalize(o.strict)
-  });
+  // A list's on/off switch and its own lock sync too (older devices don't send
+  // them; then this PC keeps its own). Switching a locked list off is refused.
+  const listLock = (rl, o) => rl.strict ? settingsSync.mergeLock(s, o.strict, rl.strict).lock : lock.normalize(o.strict);
+  const listOn = (rl, o, lk) => {
+    const cur = (o.enabled !== undefined) ? o.enabled !== false : true;
+    if (typeof rl.enabled !== 'boolean') return cur;
+    if (!rl.enabled && cur && (lock.isOn(lk) || mode === 'stricter')) return cur;
+    return rl.enabled;
+  };
+  const fresh = (rl, o = {}) => {
+    const lk = listLock(rl, o);
+    return {
+      id: rl.id, name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+      exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [],
+      enabled: listOn(rl, o, lk), strict: lk
+    };
+  };
   const byId = new Map((s.lists || []).map(l => [l.id, l]));
   if (mode === 'stricter') {
     const merged = (s.lists || []).map(l => {
       const rl = remote.find(x => x.id === l.id);
       if (!rl) return l;
-      const cand = Object.assign({}, l, { name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
+      const lk = listLock(rl, l);
+      const base = Object.assign({}, l, { strict: lk, enabled: listOn(rl, l, lk) });
+      const cand = Object.assign({}, base, { name: rl.name, websites: rl.websites || [], apps: rl.apps || [],
         exceptions: rl.exceptions || [], scheduleEnabled: !!rl.scheduleEnabled, ranges: rl.ranges || [] });
-      return weakens(l, cand) ? l : cand;
+      return weakens(l, cand) ? base : cand;
     });
     for (const rl of remote) if (!byId.has(rl.id)) merged.push(fresh(rl));
     s.lists = merged;
