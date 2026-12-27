@@ -298,6 +298,38 @@ function ensureExtension() {
 }
 function applyWebPolicy() { ensureExtension(); }
 
+// Manual install for Chrome / Edge / Brave while the Web Store hasn't approved
+// the extension yet. Chrome on a home Windows PC only auto-installs extensions
+// from the Web Store, so: copy the extension out to a normal folder, open it,
+// and open the browser's extensions page so it can be added with "Load unpacked".
+ipcMain.handle('ext:installManually', async (_e, browser) => {
+  const fs = require('fs');
+  const { execFile } = require('child_process');
+  try {
+    const src = path.join(__dirname, '..', 'extension');
+    const dest = path.join(app.getPath('documents'), 'StrictBlocker Extension');
+    fs.mkdirSync(dest, { recursive: true });
+    for (const f of fs.readdirSync(src)) {
+      if (/\.(crx|txt)$/i.test(f)) continue;
+      fs.writeFileSync(path.join(dest, f), fs.readFileSync(path.join(src, f)));
+    }
+    const b = ['chrome', 'edge', 'brave'].includes(browser) ? browser : 'chrome';
+    browserwatch.holdOff([b], anyLockOn());
+    if (process.platform === 'win32') {
+      const exe = { chrome: 'chrome', edge: 'msedge', brave: 'brave' }[b];
+      const page = { chrome: 'chrome://extensions', edge: 'edge://extensions', brave: 'brave://extensions' }[b];
+      execFile('cmd', ['/c', 'start', '', exe, page], { windowsHide: true }, () => {});
+    } else {
+      const appName = { chrome: 'Google Chrome', edge: 'Microsoft Edge', brave: 'Brave Browser' }[b];
+      execFile('open', ['-a', appName, '--args', b + '://extensions'], () => {});
+    }
+    shell.openPath(dest);
+    return { ok: true, folder: dest };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 980, height: 740, minWidth: 820, minHeight: 580,

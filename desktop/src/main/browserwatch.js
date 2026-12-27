@@ -173,6 +173,18 @@ let onClosed = null; // main.js: (browserId, niceName, canInstall) => void
 
 function setOnClosed(fn) { onClosed = fn; }
 
+// Don't close these browsers for a few minutes (used while the user loads the
+// extension by hand). Same rationing as allowInstall while a lock is on.
+function holdOff(ids, locked) {
+  const now = Date.now();
+  for (const id of ids) {
+    const last = installGiven.get(id) || 0;
+    if (locked && now - last < INSTALL_EVERY_MS) continue;
+    installGiven.set(id, now);
+    installUntil.set(id, now + INSTALL_WINDOW_MS);
+  }
+}
+
 // Opens that browser on the extension's install page and holds off closing it
 // for a few minutes. Returns { ok, wait } (wait = ms until it can be used again).
 // No limit while Strict Mode is off. While a lock is on, rationed to once per
@@ -306,4 +318,4 @@ function closableBrowserNames() {
   return [...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...VIRTUAL_MACHINES].map(s => s.toLowerCase());
 }
 
-module.exports = { start, stop, closableBrowserNames, setOnClosed, allowInstall };
+module.exports = { start, stop, closableBrowserNames, setOnClosed, allowInstall, holdOff };

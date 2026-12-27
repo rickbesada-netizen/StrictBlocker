@@ -348,6 +348,19 @@
           <input id="requireExtToggle" type="checkbox" />
         </label>
         <p id="extEnabledHint" class="muted"></p>
+        <div class="switch-row" style="margin-top:12px; display:block">
+          <span>Add the extension by hand (Chrome, Edge, Brave)<br>
+            <small class="muted">For when the Web Store hasn't approved it yet. Click a button: the extension folder opens
+            and so does that browser's Extensions page. There: switch on <b>Developer mode</b> (top right), click
+            <b>Load unpacked</b>, and pick the <b>StrictBlocker Extension</b> folder in your Documents.
+            The browser isn't closed for 3 minutes while you do this.</small></span>
+          <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap">
+            <button class="btn-outline small" id="extManualChrome">Chrome</button>
+            <button class="btn-outline small" id="extManualEdge">Edge</button>
+            <button class="btn-outline small" id="extManualBrave">Brave</button>
+          </div>
+          <p id="extManualMsg" class="muted"></p>
+        </div>
         <p class="muted">Websites are blocked <b>inside the browser</b> by the StrictBlocker extension (encrypted DNS makes
           the hosts file alone unreliable). Once you publish it to the Chrome Web Store and Firefox Add-ons, it
           <b>installs itself silently</b> on Chrome, Edge, Brave and Firefox and can't be removed — see

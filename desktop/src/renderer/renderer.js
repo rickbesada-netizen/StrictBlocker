@@ -1215,3 +1215,17 @@ setInterval(()=>{ refresh(); }, 5000);
 refresh();
 
 })();
+
+
+// Add the extension by hand (before the Web Store approves it).
+for (const [id, b] of [['extManualChrome', 'chrome'], ['extManualEdge', 'edge'], ['extManualBrave', 'brave']]) {
+  const btn = document.getElementById(id);
+  if (!btn) continue;
+  btn.addEventListener('click', async () => {
+    const msg = document.getElementById('extManualMsg');
+    const r = await window.api.extInstallManually(b);
+    if (msg) msg.textContent = r && r.ok
+      ? 'Folder opened: ' + r.folder + ' - now Developer mode > Load unpacked > pick that folder.'
+      : 'Could not prepare the extension: ' + ((r && r.error) || 'unknown error');
+  });
+}

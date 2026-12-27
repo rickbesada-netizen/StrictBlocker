@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('api', {
   usbSetup: () => ipcRenderer.invoke('usb:setup'),
   usbSyncNow: () => ipcRenderer.invoke('usb:syncNow'),
   usbEnabled: (on) => ipcRenderer.invoke('usb:enabled', on),
+  extInstallManually: (browser) => ipcRenderer.invoke('ext:installManually', browser),
   cloudSetKeys: (url, anonKey) => ipcRenderer.invoke('cloud:setkeys', { url, anonKey }),
   onCloudChanged: (cb) => ipcRenderer.on('cloud:changed', () => cb())
 });
