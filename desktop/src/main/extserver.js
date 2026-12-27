@@ -46,11 +46,26 @@ function start(store) {
       // traffic goes through a VPN/proxy, which skips both the family DNS and
       // the hosts file (reported: pornhub loading in Firefox with a VPN).
       if (s.adultFilter) for (const d of require('../shared/adultcore')) blockDomains.push(d);
+      const webOn = !!(s.webFilter && s.webFilter.enabled);
+      const allowed = ((s.webFilter && s.webFilter.allowedSites) || []).map(x => sites.clean(x)).filter(Boolean);
+      // Messenger downloads: when Facebook/Messenger is blocked, its file and
+      // link-redirect addresses still open, so attachments from chats can be
+      // downloaded (same as on Android). Only file/redirect addresses - no feed.
+      const fbBlocked = blockDomains.some(d => /(^|\.)(facebook\.com|messenger\.com|fb\.com)$/.test(d));
+      if (fbBlocked && !webOn) {
+        blockExceptions.push('facebook.com/messenger_media', 'l.facebook.com/l.php', 'lm.facebook.com/l.php',
+          'l.messenger.com/l.php', 'lookaside.fbsbx.com', 'cdn.fbsbx.com');
+      }
+      // With the web allow-list on, an exception must never open a site that
+      // isn't on the allow-list (the extension checks exceptions first).
+      const hostOfEx = (e) => sites.clean(String(e).replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0]);
+      const onAllowList = (e) => { const h = hostOfEx(e); return !!h && allowed.some(a => h === a || h.endsWith('.' + a)); };
+      const exceptionsOut = webOn ? blockExceptions.filter(onAllowList) : blockExceptions;
       const body = JSON.stringify({
         webFilterEnabled: !!(s.webFilter && s.webFilter.enabled),
         allowedSites: (s.webFilter && s.webFilter.allowedSites) || [],
         blockDomains: [...new Set(blockDomains)],
-        blockExceptions: [...new Set(blockExceptions)],
+        blockExceptions: [...new Set(exceptionsOut)],
         adultEnabled: !!s.adultFilter
       });
       res.writeHead(200, { 'content-type': 'application/json' });
