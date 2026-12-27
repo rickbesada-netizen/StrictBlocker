@@ -1075,7 +1075,7 @@ if($('exportCard')){
       if(!r || r.canceled){ st.textContent=''; return; }
       if(r.error){ st.textContent='⚠️ '+r.error; return; }
       $('exportPassword').value='';
-      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null, r.lockdown?(r.adminPwIncluded?'admin lockdown (same password)':'admin lockdown (new PC gets its own password)'):null].filter(Boolean).join(', ')+'.'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
+      st.textContent='✅ Exported to '+r.root+': '+[r.installer?'installer':null,'settings',r.signedIn?'sign-in for '+r.email:null, r.lockdown?(r.adminPwIncluded?'admin lockdown (same password)':'admin lockdown (new PC gets its own password)'):null].filter(Boolean).join(', ')+'. Safe to remove the stick (use Eject first).'+(r.installerError?' (Installer download failed: '+r.installerError+')':'');
       renderUsb();
     } finally { btn.disabled=false; exporting=false; }
   };

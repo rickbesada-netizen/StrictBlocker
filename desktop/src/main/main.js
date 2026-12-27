@@ -861,10 +861,25 @@ if (gotLock) app.whenReady().then(() => {
         // copy to the stick. Writing a download straight to a slow stick left
         // half-finished "StrictBlocker-Setup.exe.part" files behind.
         const local = path.join(os.tmpdir(), 'StrictBlocker-Export-Setup.exe');
-        progress('Downloading the installer…');
-        const expected = await downloadTo(UPDATE_BASE + '/' + exe, local);
-        const got = fs.statSync(local).size;
-        if (expected && got !== expected) throw new Error('download incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and export again.');
+        const crypto = require('crypto');
+        const sha256Of = (f) => new Promise((resolve, reject) => {
+          const h = crypto.createHash('sha256');
+          fs.createReadStream(f).on('data', d => h.update(d)).on('error', reject).on('end', () => resolve(h.digest('hex')));
+        });
+        // Download, and check it's whole: right size, and (newer builds publish
+        // it) the exact checksum. One retry - a new build being published at
+        // that moment can give a broken copy.
+        let got = 0;
+        for (let attempt = 1; ; attempt++) {
+          progress(attempt === 1 ? 'Downloading the installer…' : 'Downloading the installer again…');
+          const expected = await downloadTo(UPDATE_BASE + '/' + exe, local);
+          got = fs.statSync(local).size;
+          let bad = '';
+          if (expected && got !== expected) bad = 'download incomplete (' + Math.round(got / 1e6) + ' of ' + Math.round(expected / 1e6) + ' MB). Check your internet and export again.';
+          else if (data.sha256 && (await sha256Of(local)) !== String(data.sha256).toLowerCase()) bad = 'the downloaded installer is damaged (checksum mismatch). Export again in a minute.';
+          if (!bad) break;
+          if (attempt >= 2) throw new Error(bad);
+        }
         const part = path.join(root, 'StrictBlocker-Setup.exe.part');
         // Stream the copy (never copyFileSync: an 80 MB copy to a slow stick froze
         // the whole app as "Not Responding") and report progress as it goes.
@@ -880,7 +895,13 @@ if (gotLock) app.whenReady().then(() => {
           rd.pipe(wr);
         });
         progress('Finishing…');
+        // Force the data onto the stick itself (not just Windows' write cache),
+        // then read it back and compare, so a stick pulled out early or a bad
+        // copy is caught here instead of as "integrity check failed" later.
+        try { const fd = fs.openSync(part, 'r+'); fs.fsyncSync(fd); fs.closeSync(fd); } catch (e) {}
         if (fs.statSync(part).size !== got) throw new Error('copying to the stick failed. Is it full or was it unplugged?');
+        progress('Checking the copy on the stick…');
+        if ((await sha256Of(part)) !== (await sha256Of(local))) throw new Error('the copy on the stick is damaged. Try again, or try another stick.');
         fs.renameSync(part, path.join(root, 'StrictBlocker-Setup.exe'));
         try { fs.unlinkSync(local); } catch (e) {}
         installer = true;
