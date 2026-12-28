@@ -16,18 +16,33 @@
 ; ---------------------------------------------------------------------------
 !macro customCheckAppRunning
   ; Checked FIRST, before stopping anything, so a locked PC is left untouched.
-  ${If} ${FileExists} "$INSTDIR\resources\app\src\helper\is-locked.ps1"
-    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\src\helper\is-locked.ps1"'
-    Pop $R7
-    ; Strict Mode is on: StrictBlocker's folder is locked against changes, so a
-    ; hand-run installer can't write to it (it used to fail with "Error opening
-    ; file for writing"). Say so clearly and stop BEFORE touching anything.
-    ; The silent install started by StrictBlocker's own service ("Update now")
-    ; runs as SYSTEM, which may write there, so it carries on.
-    ${If} $R7 == "1"
-    ${AndIfNot} ${Silent}
+  ; Uses the installer's OWN copy of the check (put in by customInit), so it
+  ; still works when the installed copy is damaged or missing.
+  nsExec::Exec `powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\is-locked.ps1"`
+  Pop $R7
+  ${If} $R7 == "1"
+  ${AndIfNot} ${Silent}
+    ${If} ${FileExists} "$INSTDIR\StrictBlocker.exe"
+      ; Strict Mode is on and StrictBlocker is fine: its folder is locked
+      ; against changes, so say so and stop BEFORE touching anything. (The
+      ; silent install started by StrictBlocker's own service runs as SYSTEM,
+      ; which may write there, so it carries on.)
       MessageBox MB_OK|MB_ICONINFORMATION "StrictBlocker is in Strict Mode, so its program folder is locked and this installer can't update it.$\r$\n$\r$\nOpen StrictBlocker > Settings > Updates and click Update now instead (works during Strict Mode if 'Allow StrictBlocker updates during Strict Mode' is on), or run this installer again after Strict Mode ends.$\r$\n$\r$\nNothing has been changed."
       Quit
+    ${Else}
+      ; REPAIR: locked, but StrictBlocker itself is broken (its program file is
+      ; gone, e.g. an old installer was stopped half-way). Nothing is protecting
+      ; the PC then, so repairing only puts protection BACK: settings, Strict
+      ; Mode and lockdown are kept, and the lock is re-applied once installed.
+      DetailPrint "StrictBlocker is damaged - repairing it (Strict Mode and settings are kept)..."
+      nsExec::Exec 'takeown /f "$INSTDIR" /r /d y'
+      nsExec::Exec 'icacls "$INSTDIR" /reset /t /c /q'
+      ${If} ${FileExists} "$INSTDIR\resources\app\src\helper\uninstall-windows.ps1"
+        FileOpen $0 "$INSTDIR\resources\app\src\helper\uninstall-windows.ps1" w
+        FileWrite $0 "# Replaced by the StrictBlocker repair: keep settings + admin lockdown.$\r$\n"
+        FileWrite $0 "exit 0$\r$\n"
+        FileClose $0
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   DetailPrint "Stopping StrictBlocker and its protection service..."
@@ -69,6 +84,7 @@
 !macro customInit
   InitPluginsDir
   File "/oname=$PLUGINSDIR\keep-settings.ps1" "${BUILD_RESOURCES_DIR}\keep-settings.ps1"
+  File "/oname=$PLUGINSDIR\is-locked.ps1" "${BUILD_RESOURCES_DIR}\is-locked.ps1"
   nsExec::Exec `powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\keep-settings.ps1" backup`
 !macroend
 
