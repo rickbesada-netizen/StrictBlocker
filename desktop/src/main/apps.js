@@ -24,9 +24,10 @@ function listProcesses() {
   });
 }
 
-function killByName(name) {
+function killByName(name, reason) {
   const n = String(name).trim();
   if (!n) return;
+  try { require('../shared/killlog').log(n, reason || 'block rule'); } catch (e) {}
   if (process.platform === 'win32') {
     const image = n.toLowerCase().endsWith('.exe') ? n : n + '.exe';
     execFile('taskkill', ['/IM', image, '/F', '/T'], () => {});
@@ -45,7 +46,7 @@ async function enforce(blockedNames) {
     return process.platform === 'win32' && !x.endsWith('.exe') ? x + '.exe' : x;
   });
   for (const proc of running) {
-    if (wanted.includes(proc)) killByName(proc);
+    if (wanted.includes(proc)) killByName(proc, 'blocked app in a block list');
   }
 }
 
@@ -116,7 +117,7 @@ async function enforceAllowOnly(allowedNames, opts = {}) {
   for (const proc of running) {
     if (essentials.has(proc) || isAlwaysAllowed(proc, opts) || allowed.has(proc)) continue;
     if (/^firefox(\.exe)?$/.test(proc) && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's windows
-    killByName(proc);
+    killByName(proc, 'app allow-list');
   }
 }
 

@@ -11,6 +11,7 @@
 // never closed, nor anything on the essentials list.
 const { execFile } = require('child_process');
 const { WIN_ESSENTIALS, isAlwaysAllowed } = require('../main/apps');
+const killlog = require('../shared/killlog');
 
 // Extra Windows bits that run in the user's session and must keep working.
 const EXTRA_ESSENTIALS = new Set([
@@ -61,7 +62,8 @@ async function reconcile(cfg) {
       if (p.session === 0) continue;                       // services
       if (!p.user || SERVICE_USERS.test(p.user)) continue;  // Windows' own accounts
       if (WIN_ESSENTIALS.has(p.image) || EXTRA_ESSENTIALS.has(p.image) || isAlwaysAllowed(p.image, { installers: !!cfg.allowListInstallers }) || allowed.has(p.image)) continue;
-      execFile('taskkill', ['/PID', p.pid, '/F', '/T'], { windowsHide: true }, () => {});
+      killlog.log(p.image + ' (pid ' + p.pid + ', ' + p.user + ')', 'app allow-list (service)');
+      execFile('taskkill', ['/PID', p.pid, '/F'], { windowsHide: true }, () => {});
     }
   } catch (e) {} finally { busy = false; }
 }

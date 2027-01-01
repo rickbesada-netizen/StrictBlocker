@@ -144,11 +144,11 @@ async function adultSweep() {
   try { running = await apps.listProcesses(); } catch { return; }
   const isRunning = (name) => running.includes(String(name).toLowerCase());
   for (const b of [...DNS_UNCOVERED, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS]) {
-    if (isRunning(b)) apps.killByName(b);
+    if (isRunning(b)) apps.killByName(b, 'adult filter: browser without family DNS');
   }
   try {
     const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER, ...DNS_UNCOVERED];
-    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name);
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name, 'unknown browser (' + b.engine + ' engine) at ' + b.path);
   } catch {}
 }
 
@@ -245,27 +245,27 @@ async function tick(store) {
 
   // Browsers we can't protect: close whenever the filter is on.
   for (const b of BROWSERS.unprotectable) {
-    if (isRunning(b)) apps.killByName(b);
+    if (isRunning(b)) apps.killByName(b, 'browser that can not run the extension');
   }
 
   // Virtual / anti-detect / portable browsers: same treatment - close on sight
   // while web blocking is active, so they can't be used to skip the allow-list.
   for (const b of VIRTUAL_BROWSERS) {
-    if (isRunning(b)) apps.killByName(b);
+    if (isRunning(b)) apps.killByName(b, 'virtual / anti-detect browser');
   }
 
   // Virtual machines / Android emulators: a second computer or phone with its own browser.
   // (Only while website blocking is on - not for "require extension" alone,
   // which shouldn't close dev tools like the Android emulator.)
   if (enforcementActive(cfg)) for (const v of VIRTUAL_MACHINES) {
-    if (isRunning(v)) apps.killByName(v);
+    if (isRunning(v)) apps.killByName(v, 'virtual machine');
   }
 
   // Browsers we've never heard of, or known ones renamed: found by the engine
   // inside them rather than their name, and closed like the virtual browsers.
   try {
     const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER];
-    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name);
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name, 'unknown browser (' + b.engine + ' engine) at ' + b.path);
   } catch { /* detection is best-effort; the name lists above still apply */ }
 
   // Can the extension tell us WHICH browser it's in? Older/published builds send
@@ -292,7 +292,7 @@ async function tick(store) {
     const grace = seenFreshIds.has(id) ? QUICK_GRACE_MS : GRACE_MS;
     if (now - firstSeen.get(b) < grace) continue;
     if (id === 'firefox' && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's own windows
-    apps.killByName(b);
+    apps.killByName(b, 'browser without the StrictBlocker extension');
     firstSeen.delete(b);
     try { if (onClosed) onClosed(id, NICE[id] || b, !!INSTALL_URL[id]); } catch {}
   }
@@ -307,7 +307,7 @@ async function tick(store) {
     // beat - otherwise leave an older, non-reporting Trickster alone.
     if (!seenFreshIds.has('trickster')) { firstSeen.delete(b); continue; }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
-    if (now - firstSeen.get(b) >= QUICK_GRACE_MS) apps.killByName(b);
+    if (now - firstSeen.get(b) >= QUICK_GRACE_MS) apps.killByName(b, 'Trickster without extension');
   }
 }
 
