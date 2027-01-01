@@ -16,7 +16,10 @@ const { WIN_ESSENTIALS, isAlwaysAllowed } = require('../main/apps');
 const EXTRA_ESSENTIALS = new Set([
   'consent.exe', 'smartscreen.exe', 'tabtip.exe', 'useroobebroker.exe', 'openwith.exe',
   'pickerhost.exe', 'filecoauth.exe', 'credentialuibroker.exe', 'securityhealthhost.exe',
-  'werfault.exe', 'wermgr.exe', 'unsecapp.exe', 'sppextcomobj.exe'
+  'werfault.exe', 'wermgr.exe', 'unsecapp.exe', 'sppextcomobj.exe',
+  // Windows Security / SmartScreen / UAC windows ("Windows protected your PC", "Run anyway")
+  'sechealthui.exe', 'securityhealthsystray.exe', 'securityhealthservice.exe', 'smartscreensettings.exe',
+  'applicationframehost.exe', 'runtimebroker.exe', 'dllhost.exe'
 ]);
 const SERVICE_USERS = /^(nt authority\\|window manager\\|font driver host\\|n\/a$)/i;
 

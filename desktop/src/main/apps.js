@@ -78,7 +78,7 @@ const WIN_ESSENTIALS = new Set([
   'screenclippinghost.exe', 'snippingtool.exe', 'screensketch.exe',
   'shellhost.exe', 'widgets.exe', 'searchui.exe', 'lockscreencontent.exe',
   'tabtip.exe', 'consent.exe', 'credentialuibroker.exe', 'useroobebroker.exe',
-  'smartscreen.exe', 'securityhealthhost.exe', 'openwith.exe', 'pickerhost.exe',
+  'smartscreen.exe', 'sechealthui.exe', 'securityhealthsystray.exe', 'smartscreensettings.exe', 'securityhealthhost.exe', 'openwith.exe', 'pickerhost.exe',
   'filepicker.exe', 'werfault.exe'
 ]);
 
