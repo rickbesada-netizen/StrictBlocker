@@ -1199,7 +1199,8 @@ if (gotLock) app.whenReady().then(() => {
             : 'The admin password is the same as on ' + (setup.from || 'your other PC') + '.') + ' Sign out and back in once to finish.');
         } else {
           lockdownFailed = true;
-          done.push('✗ Admin lockdown didn\'t finish' + (res && (res.err || res.error) ? ': ' + (res.err || res.error) : '') + '. Unplug the stick and plug it back in to try again, or use Settings → Admin lockdown.');
+          { const s = store.get(); s.lockdownPending = true; store.set(s); }
+          done.push('✗ Admin lockdown didn\'t finish yet' + (res && (res.err || res.error) ? ': ' + (res.err || res.error) : '') + '. StrictBlocker will keep retrying it by itself in the background - nothing to do. (You can also use Settings → Admin lockdown.)');
         }
       }
     }
@@ -1212,6 +1213,33 @@ if (gotLock) app.whenReady().then(() => {
     if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
     await dialog.showMessageBox(win, { type: 'info', title: 'StrictBlocker', message: 'This PC is set up', detail: done.join('\n\n') || 'Settings loaded from the stick.' });
   }
+
+  // Finish a lockdown that didn't complete (e.g. set up from the stick while
+  // the service was still starting): retry quietly every 2 minutes until done,
+  // so nobody has to visit each PC. Also picks up a result that arrived late.
+  let lockdownRetryBusy = false;
+  setInterval(async () => {
+    if (process.platform !== 'win32' || lockdownRetryBusy) return;
+    const s = store.get();
+    if (s.adminLockdownDone) { if (s.lockdownPending) { s.lockdownPending = false; store.set(s); } return; }
+    const res = readAdminJson('admin-result.json');
+    if (res && res.ok && typeof res.id === 'string' && res.id.indexOf('ld-') === 0) {
+      s.adminLockdownDone = true; s.adminRestored = false; s.lockdownPending = false; store.set(s);
+      if (win && !win.isDestroyed()) win.webContents.send('cloud:changed');
+      return;
+    }
+    if (!s.lockdownPending || !helperAlive()) return;
+    const q = readAdminJson('admin-queue.json');
+    if (Array.isArray(q) && q.length) return;                 // one already waiting
+    if (readAdminJson('admin-working.json')) return;          // one being done now
+    const pw = readAppPw(s);
+    if (!pw) return;
+    lockdownRetryBusy = true;
+    try {
+      const id = 'ld-' + Date.now();
+      fs.writeFileSync(adminFile('admin-queue.json'), JSON.stringify([{ id, type: 'lockdown', account: s.adminAccount || 'AppBlockerAdmin', demoteUser: currentUser(), demoteSid: await currentUserSid(), password: pw }]));
+    } catch (e) {} finally { lockdownRetryBusy = false; }
+  }, 120000);
 
   setInterval(async () => {
     if (stickSetupBusy || !usbSync) return;
