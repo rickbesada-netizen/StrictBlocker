@@ -251,6 +251,12 @@ function applyRemoteSettings(data) {
   pushSettings(pushBack);
 }
 
+// Settings this PC couldn't take yet because it was locked: look again every
+// minute, so they apply by themselves as soon as this PC's own lock allows.
+setInterval(() => {
+  try { if (settingsTracker.hasPending() && sync.isSignedIn()) sync.pullSettings(); } catch (e) {}
+}, 60000);
+
 // A command from another device (e.g. your phone telling this laptop to lock).
 function handleCommand(c) {
   if (!c || !c.type) return;

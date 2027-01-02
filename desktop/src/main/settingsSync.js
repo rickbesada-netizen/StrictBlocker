@@ -188,20 +188,23 @@ function apply(s, section, r, opts = {}) {
     if (!r.enabled && s.adultFilter && adultLocked) refused = true;
     else s.adultFilter = !!r.enabled;
   } else if (section === 'desktop') {
+    // A locked PC takes looser settings only when it could unlock itself right
+    // now (e.g. its schedule's unlock time) - the same bar as Strict Mode itself.
+    const holdBack = locked && !localUnlockAllowed(s);
     if (typeof r.strictBrowserEnforcement === 'boolean') {
-      if (locked && !r.strictBrowserEnforcement && s.strictBrowserEnforcement !== false) refused = true;
+      if (holdBack && !r.strictBrowserEnforcement && s.strictBrowserEnforcement !== false) refused = true;
       else s.strictBrowserEnforcement = r.strictBrowserEnforcement;
     }
     // Loosening switches: a locked PC only accepts them being turned OFF.
     for (const k of ['strictAllowUpdates', 'allowListInstallers']) {
       if (typeof r[k] !== 'boolean' || r[k] === !!s[k]) continue;
-      if (locked && r[k]) refused = true; else s[k] = r[k];
+      if (holdBack && r[k]) refused = true; else s[k] = r[k];
     }
     // Protection switches: a locked PC only accepts them being turned ON.
     for (const k of ['extensionEnabled', 'requireExtension', 'strictCoolingOff', 'launchOnStartup']) {
       const cur = (k === 'extensionEnabled' || k === 'launchOnStartup') ? s[k] !== false : !!s[k];
       if (typeof r[k] !== 'boolean' || r[k] === cur) continue;
-      if (locked && !r[k]) refused = true; else s[k] = r[k];
+      if (holdBack && !r[k]) refused = true; else s[k] = r[k];
     }
     if (typeof r.autoUpdate === 'boolean') s.autoUpdate = r.autoUpdate;
     if (r.appFilter) {
@@ -210,7 +213,7 @@ function apply(s, section, r, opts = {}) {
       // While locked an allow-list may only switch on or shrink (shrinking = stricter).
       const weaker = (cur.enabled && !next.enabled) ||
         (next.enabled && next.allowedApps.some(a => !(cur.allowedApps || []).includes(a)) && cur.enabled);
-      if (locked && weaker) refused = true;
+      if (holdBack && weaker) refused = true;
       else s.appFilter = next;
     }
   }
@@ -222,7 +225,9 @@ function apply(s, section, r, opts = {}) {
 function createTracker() {
   const lastSent = {};   // section -> canon string
   const lastSeenAt = {}; // section -> _at handled
+  const pending = new Set(); // sections this PC couldn't take yet (it's locked)
   return {
+    hasPending() { return pending.size > 0; },
     reset() { for (const k of Object.keys(lastSent)) delete lastSent[k]; for (const k of Object.keys(lastSeenAt)) delete lastSeenAt[k]; },
     // Sections changed locally since last send (plus forced push-backs).
     buildPatch(s, deviceId, pushBack = []) {
@@ -249,14 +254,19 @@ function createTracker() {
         if (!r || typeof r !== 'object') continue;
         if (r._by && r._by === deviceId) { if (!lastSent[sec]) lastSent[sec] = canon(r); continue; }
         const at = Number(r._at) || 0;
-        if (at && at <= (lastSeenAt[sec] || 0)) continue;
+        if (at && at <= (lastSeenAt[sec] || 0) && !pending.has(sec)) continue;
+        const prevSeen = lastSeenAt[sec] || 0;
         lastSeenAt[sec] = at;
         let res = 'unchanged';
         const first = !(s.syncedSections && s.syncedSections[sec]);
         try { res = apply(s, sec, r, { first }); } catch (e) {}
         (s.syncedSections || (s.syncedSections = {}))[sec] = true;
-        if (res === 'refused' && !r._pushback) pushBack.push(sec);
-        else lastSent[sec] = canon(snapshot(s, sec));
+        // A locked PC that can't take a looser setting yet KEEPS its own (it
+        // stays locked), but no longer pushes it back over everyone else: a PC
+        // that was off for weeks mustn't undo changes made while it was away.
+        // It takes the account's version by itself once its own lock allows.
+        if (res === 'refused') { pending.add(sec); lastSeenAt[sec] = prevSeen; }
+        else { pending.delete(sec); lastSent[sec] = canon(snapshot(s, sec)); }
         if (res === 'applied') changed = true;
         if (first) changed = true;   // persist the first-sync flag
       }

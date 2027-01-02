@@ -346,6 +346,19 @@ object CloudSync {
         }
     }
 
+    private val pendingSections = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var pendingRetryJob: kotlinx.coroutines.Job? = null
+
+    private fun schedulePendingRetry() {
+        if (pendingRetryJob?.isActive == true) return
+        pendingRetryJob = scope.launch {
+            while (pendingSections.isNotEmpty() && isSignedIn) {
+                delay(60_000)
+                runCatching { pullSettings() }
+            }
+        }
+    }
+
     private suspend fun pullSettings() {
         val user = uid ?: return
         val row = runCatching {
@@ -363,7 +376,8 @@ object CloudSync {
                 val r = data[sec] as? JsonObject ?: continue
                 val content = SettingsSync.strip(r)
                 val at = (r["_at"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
-                if (at != 0L && at <= (lastSeenAt[sec] ?: 0L)) continue   // already handled
+                if (at != 0L && at <= (lastSeenAt[sec] ?: 0L) && sec !in pendingSections) continue   // already handled
+                val prevSeen = lastSeenAt[sec] ?: 0L
                 lastSeenAt[sec] = at
                 if ((r["_by"] as? JsonPrimitive)?.contentOrNull == deviceId) {
                     lastSent.putIfAbsent(sec, content)   // our own write echoed back
@@ -373,10 +387,15 @@ object CloudSync {
                 val first = !syncedOnce(sec)
                 val outcome = runCatching { SettingsSync.apply(appContext, sec, content, first) }
                     .getOrDefault(SettingsSync.Outcome.UNCHANGED)
-                val isPushBack = (r["_pushback"] as? JsonPrimitive)?.booleanOrNull == true
-                if (outcome == SettingsSync.Outcome.REFUSED && !isPushBack) {
-                    pushBack += sec   // this device is stricter: send its state back
+                // Locked and can't take a looser setting yet: keep ours (we stay
+                // locked) but don't push it back over everyone else - a device
+                // that was off for weeks mustn't undo changes made meanwhile.
+                // Retried every minute until this device's own lock allows it.
+                if (outcome == SettingsSync.Outcome.REFUSED) {
+                    pendingSections += sec
+                    lastSeenAt[sec] = prevSeen
                 } else {
+                    pendingSections -= sec
                     lastSent[sec] = SettingsSync.snapshot(appContext, sec)
                 }
                 if (outcome == SettingsSync.Outcome.APPLIED) changed = true
@@ -385,6 +404,7 @@ object CloudSync {
         }
         if (changed) runCatching { onRemoteSettingsApplied?.invoke() }
         if (pushBack.isNotEmpty()) pushSettings(pushBack)
+        if (pendingSections.isNotEmpty()) schedulePendingRetry()
     }
 
     /** "Send this phone's blocks & Strict Mode to my account": push every
