@@ -25,8 +25,9 @@ function run(action, args, pw) {
     const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Action', action, ...args];
     const env = Object.assign({}, process.env);
     if (pw != null) env.ABK_PW = String(pw);
-    execFile('powershell.exe', psArgs, { windowsHide: true, timeout: 40000, env }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: String(stdout || '').trim(), err: err ? String((stderr || err.message || '')).trim() : '' });
+    execFile('powershell.exe', psArgs, { windowsHide: true, timeout: 150000, env }, (err, stdout, stderr) => {
+      const timedOut = err && (err.killed || err.signal);
+      resolve({ ok: !err, out: String(stdout || '').trim(), err: err ? (timedOut ? 'Windows took too long to create the admin account (over 2.5 minutes)' : String((stderr || err.message || '')).trim()) : '' });
     });
   });
 }
@@ -71,6 +72,8 @@ async function tick(cfg, dir) {
   busy = true;
   try {
     const cmd = q[0];
+    // Tell the app it's being worked on, so it keeps waiting instead of timing out.
+    writeJson(path.join(dir, 'admin-working.json'), { id: cmd.id, since: Date.now() });
     const cfgArg = ['-ConfigDir', dir];
     let res;
     if (cmd.type === 'lockdown') {
@@ -90,6 +93,7 @@ async function tick(cfg, dir) {
     refreshReveal(dir, false); // reflect the new sealed password right away
   } finally {
     rm(queueFile);
+    rm(path.join(dir, 'admin-working.json'));
     busy = false;
   }
 }

@@ -1187,7 +1187,10 @@ if (gotLock) app.whenReady().then(() => {
         const cmd = [{ id, type: 'lockdown', account: setup.adminAccount || 'AppBlockerAdmin', demoteUser: currentUser(), demoteSid: await currentUserSid(), password: pw }];
         fs.writeFileSync(adminFile('admin-queue.json'), JSON.stringify(cmd));
         { const s = store.get(); s.adminAccount = setup.adminAccount || 'AppBlockerAdmin'; sealPwForApp(s, pw); store.set(s); }
-        const ok = await waitFor(() => { const res = readAdminJson('admin-result.json'); return res && res.id === id; }, 45000);
+        // Creating a Windows account can take a while on a slow or freshly set-up
+        // PC, so wait up to 3 minutes as long as the service is alive.
+        const ok = await waitFor(() => { const res = readAdminJson('admin-result.json'); return (res && res.id === id) || !helperAlive(); }, 180000)
+          && (() => { const res = readAdminJson('admin-result.json'); return res && res.id === id; })();
         const res = readAdminJson('admin-result.json');
         if (ok && res && res.ok) {
           const s = store.get(); s.adminLockdownDone = true; s.adminRestored = false; store.set(s);
@@ -1315,8 +1318,12 @@ if (gotLock) app.whenReady().then(() => {
   // Poll the result of the last queued admin command.
   ipcMain.handle('admin:result', (_e, id) => {
     const r = readAdminJson('admin-result.json');
-    if (!r) return { pending: true };
-    if (id && r.id && r.id !== id) return { pending: true };
+    const hb = readAdminJson('helper-alive.json');
+    const alive = !!(hb && hb.t && Date.now() - hb.t < 20000);
+    const w = readAdminJson('admin-working.json');
+    const working = !!(w && (!id || w.id === id));
+    let queued = false; try { const q = readAdminJson('admin-queue.json'); queued = Array.isArray(q) && q.some(c => !id || c.id === id); } catch (e) {}
+    if (!r || (id && r.id && r.id !== id)) return { pending: true, alive, working, queued };
     // Mark lockdown as done only once the helper actually confirms it.
     if (r.ok && typeof r.id === 'string' && r.id.indexOf('ld-') === 0) {
       const s = store.get(); if (!s.adminLockdownDone) { s.adminLockdownDone = true; store.set(s); }

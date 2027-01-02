@@ -1007,13 +1007,19 @@ if($('ldDone')) $('ldDone').onclick=closeLockdownWizard;
 if($('adminLockStart')) $('adminLockStart').onclick=openLockdownWizard;
 
 // Poll the result of a queued admin command (helper runs on its ~3s tick).
+// Keeps waiting (up to ~3.5 min) while the service is alive and working on it;
+// gives up quickly only if the service isn't running at all.
 function pollAdminResult(id, cb){
-  let tries=0;
+  let tries=0, deadSince=0;
   const iv=setInterval(async()=>{
     tries++;
     let r; try{ r=await api.adminResult(id); }catch{ r=null; }
-    if(r && !r.pending){ clearInterval(iv); cb(!!r.ok, r.error||''); }
-    else if(tries>16){ clearInterval(iv); cb(false, 'Timed out waiting for the protection service.'); }
+    if(r && !r.pending){ clearInterval(iv); cb(!!r.ok, r.error||''); return; }
+    const alive = !!(r && r.alive);
+    if(!alive){ if(!deadSince) deadSince=Date.now(); } else deadSince=0;
+    if(deadSince && Date.now()-deadSince > 30000){ clearInterval(iv); cb(false, 'The protection service isn\'t running on this PC. Restart the PC (it starts with Windows), then try again.'); return; }
+    if(r && r.working && $('ldResultText')) $('ldResultText').textContent='Windows is creating the admin account and switching you to a standard user. This can take a minute or two on some PCs. Please wait…';
+    if(tries>140){ clearInterval(iv); cb(false, 'This is taking unusually long. It may still finish by itself: check back in a few minutes.'); }
   }, 1500);
 }
 
