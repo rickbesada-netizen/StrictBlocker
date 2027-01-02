@@ -41,11 +41,31 @@ function start(store) {
         for (const w of (l.websites || [])) { const c = sites.clean(w); if (c) blockDomains.push(c); }
         for (const ex of (l.exceptions || [])) { const e = String(ex || '').trim(); if (e) blockExceptions.push(e); }
       }
+      // Adult filter: the extension also blocks the biggest adult sites by
+      // ADDRESS, inside the browser. That works even when the browser's
+      // traffic goes through a VPN/proxy, which skips both the family DNS and
+      // the hosts file (reported: pornhub loading in Firefox with a VPN).
+      if (s.adultFilter) for (const d of require('../shared/adultcore')) blockDomains.push(d);
+      const webOn = !!(s.webFilter && s.webFilter.enabled);
+      const allowed = ((s.webFilter && s.webFilter.allowedSites) || []).map(x => sites.clean(x)).filter(Boolean);
+      // Messenger downloads: when Facebook/Messenger is blocked, its file and
+      // link-redirect addresses still open, so attachments from chats can be
+      // downloaded (same as on Android). Only file/redirect addresses - no feed.
+      const fbBlocked = blockDomains.some(d => /(^|\.)(facebook\.com|messenger\.com|fb\.com)$/.test(d));
+      if (fbBlocked && !webOn) {
+        blockExceptions.push('facebook.com/messenger_media', 'l.facebook.com/l.php', 'lm.facebook.com/l.php',
+          'l.messenger.com/l.php', 'lookaside.fbsbx.com', 'cdn.fbsbx.com');
+      }
+      // With the web allow-list on, an exception must never open a site that
+      // isn't on the allow-list (the extension checks exceptions first).
+      const hostOfEx = (e) => sites.clean(String(e).replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0]);
+      const onAllowList = (e) => { const h = hostOfEx(e); return !!h && allowed.some(a => h === a || h.endsWith('.' + a)); };
+      const exceptionsOut = webOn ? blockExceptions.filter(onAllowList) : blockExceptions;
       const body = JSON.stringify({
         webFilterEnabled: !!(s.webFilter && s.webFilter.enabled),
         allowedSites: (s.webFilter && s.webFilter.allowedSites) || [],
         blockDomains: [...new Set(blockDomains)],
-        blockExceptions: [...new Set(blockExceptions)],
+        blockExceptions: [...new Set(exceptionsOut)],
         adultEnabled: !!s.adultFilter
       });
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -67,6 +87,10 @@ function start(store) {
       let b = '';
       try { b = new URL(req.url, 'http://x').searchParams.get('b') || ''; } catch {}
       if (b) beats[b.toLowerCase()] = lastBeat;
+      // The old Firefox add-on (1.0.0, still the one on Mozilla's store) sends
+      // beats without saying which browser it's in. Every current Chromium build
+      // tags its beats, so an untagged one is taken as Firefox's.
+      else beats.firefox = lastBeat;
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end('{"ok":true}');
     }

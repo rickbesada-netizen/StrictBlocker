@@ -30,3 +30,11 @@ data class CommandRow(
     val target_device: String? = null,
     val consumed: Boolean = false
 )
+
+@Serializable
+data class SettingsRow(
+    val user_id: String? = null,
+    val data: JsonElement? = null,
+    val updated_by: String? = null,
+    val updated_at: String? = null
+)

@@ -53,6 +53,14 @@ jobs:
           set -o pipefail
           npm run dist:win 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
+      - name: Add the installer's checksum to version.json
+        if: success()
+        shell: bash
+        run: |
+          SHA=$(sha256sum desktop/dist/*.exe | head -1 | cut -d' ' -f1)
+          node -e "const f=process.argv[1];const j=JSON.parse(require('fs').readFileSync(f,'utf8'));j.sha256=process.argv[2];require('fs').writeFileSync(f,JSON.stringify(j)+'\n')" "$GITHUB_WORKSPACE/version.json" "$SHA"
+          cat "$GITHUB_WORKSPACE/version.json"
+
       - name: Capture log tail (always)
         if: always()
         shell: bash

@@ -130,7 +130,82 @@ function enforcementActive(cfg) {
   return (cfg.lists || []).some(l => listActive(l) && (l.websites || []).length > 0);
 }
 
+// Adult filter = family-safe DNS set through browser policies, which only
+// Chrome, Edge, Brave and Firefox honour. Every OTHER browser would skip the
+// filter, so while the adult filter is on they're closed on sight - whether or
+// not the companion extension is installed. (VMs/emulators are left alone
+// here: they're dev tools, and the web allow-list already covers them.)
+const DNS_UNCOVERED = process.platform === 'win32'
+  ? ['opera.exe', 'opera_gx.exe', 'vivaldi.exe', 'chromium.exe']
+  : ['Opera', 'Vivaldi', 'Chromium', 'Safari'];
+
+async function adultSweep() {
+  let running;
+  try { running = await apps.listProcesses(); } catch { return; }
+  const isRunning = (name) => running.includes(String(name).toLowerCase());
+  for (const b of [...DNS_UNCOVERED, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS]) {
+    if (isRunning(b)) apps.killByName(b, 'adult filter: browser without family DNS');
+  }
+  try {
+    const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER, ...DNS_UNCOVERED];
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name, 'unknown browser (' + b.engine + ' engine) at ' + b.path);
+  } catch {}
+}
+
 const firstSeen = new Map(); // browser name -> first time we saw it running while protected-but-stale
+
+// "Install the extension" window: after a browser is closed for not having the
+// extension, the user can ask for a few minutes in that browser to install it.
+// Kept short and rationed so it can't be used as a way around the blocking.
+const INSTALL_WINDOW_MS = 3 * 60 * 1000;
+const INSTALL_EVERY_MS = 10 * 60 * 1000;
+const installUntil = new Map(); // browser id -> time the window ends
+const installGiven = new Map(); // browser id -> when it was last given
+const INSTALL_URL = {
+  firefox: 'https://addons.mozilla.org/firefox/addon/appblocker-web-filter/',
+  chrome: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj',
+  edge: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj',
+  brave: 'https://chromewebstore.google.com/detail/ikmgldgfiabicemfehgekepejmgdblkj'
+};
+const LAUNCH = { firefox: 'firefox', chrome: 'chrome', edge: 'msedge', brave: 'brave' };
+const NICE = { firefox: 'Firefox', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', vivaldi: 'Vivaldi', opera: 'Opera' };
+let onClosed = null; // main.js: (browserId, niceName, canInstall) => void
+
+function setOnClosed(fn) { onClosed = fn; }
+
+// Don't close these browsers for a few minutes (used while the user loads the
+// extension by hand). Same rationing as allowInstall while a lock is on.
+function holdOff(ids, locked) {
+  const now = Date.now();
+  for (const id of ids) {
+    const last = installGiven.get(id) || 0;
+    if (locked && now - last < INSTALL_EVERY_MS) continue;
+    installGiven.set(id, now);
+    installUntil.set(id, now + INSTALL_WINDOW_MS);
+  }
+}
+
+// Opens that browser on the extension's install page and holds off closing it
+// for a few minutes. Returns { ok, wait } (wait = ms until it can be used again).
+// No limit while Strict Mode is off. While a lock is on, rationed to once per
+// 10 minutes per browser, so it can't be used to browse around the lock.
+function allowInstall(id, locked) {
+  const now = Date.now();
+  const last = installGiven.get(id) || 0;
+  if (locked && now - last < INSTALL_EVERY_MS) return { ok: false, wait: INSTALL_EVERY_MS - (now - last) };
+  if (!INSTALL_URL[id]) return { ok: false, wait: 0 };
+  installGiven.set(id, now);
+  installUntil.set(id, now + INSTALL_WINDOW_MS);
+  const url = INSTALL_URL[id];
+  const { execFile } = require('child_process');
+  if (process.platform === 'win32') {
+    execFile('cmd', ['/c', 'start', '', LAUNCH[id], url], { windowsHide: true }, () => {});
+  } else {
+    const appName = { firefox: 'Firefox', chrome: 'Google Chrome', edge: 'Microsoft Edge', brave: 'Brave Browser' }[id];
+    execFile('open', ['-a', appName, url], () => {});
+  }
+  return { ok: true, wait: 0 };
+}
 
 let timer = null;
 
@@ -147,11 +222,21 @@ function stop() {
 
 async function tick(store) {
   const cfg = store.get();
-  if (!enforcementActive(cfg)) { firstSeen.clear(); return; }
+  // "Require the StrictBlocker extension in every browser": enforce all the
+  // time (not only while website blocking is on), and don't wait for the
+  // extension to have connected once - a browser that can't run it is closed.
+  const requireExt = !!cfg.requireExtension;
+  if (!enforcementActive(cfg) && !requireExt) {
+    firstSeen.clear();
+    if (cfg.adultFilter && cfg.strictBrowserEnforcement !== false) await adultSweep();
+    return;
+  }
+  // Web filter on AND adult filter on: also close what the DNS can't cover.
+  if (cfg.adultFilter) await adultSweep();
   // Don't close anything until the extension has connected at least once -
   // otherwise, if auto-install is blocked by the browser, you'd be trapped in a
   // loop with no way to load it. Once it's proven to work here, enforce hard.
-  if (!cfg.extEverConnected) { firstSeen.clear(); return; }
+  if (!cfg.extEverConnected && !requireExt) { firstSeen.clear(); return; }
 
   let running;
   try { running = await apps.listProcesses(); } catch { return; }
@@ -160,25 +245,27 @@ async function tick(store) {
 
   // Browsers we can't protect: close whenever the filter is on.
   for (const b of BROWSERS.unprotectable) {
-    if (isRunning(b)) apps.killByName(b);
+    if (isRunning(b)) apps.killByName(b, 'browser that can not run the extension');
   }
 
   // Virtual / anti-detect / portable browsers: same treatment - close on sight
   // while web blocking is active, so they can't be used to skip the allow-list.
   for (const b of VIRTUAL_BROWSERS) {
-    if (isRunning(b)) apps.killByName(b);
+    if (isRunning(b)) apps.killByName(b, 'virtual / anti-detect browser');
   }
 
   // Virtual machines / Android emulators: a second computer or phone with its own browser.
-  for (const v of VIRTUAL_MACHINES) {
-    if (isRunning(v)) apps.killByName(v);
+  // (Only while website blocking is on - not for "require extension" alone,
+  // which shouldn't close dev tools like the Android emulator.)
+  if (enforcementActive(cfg)) for (const v of VIRTUAL_MACHINES) {
+    if (isRunning(v)) apps.killByName(v, 'virtual machine');
   }
 
   // Browsers we've never heard of, or known ones renamed: found by the engine
   // inside them rather than their name, and closed like the virtual browsers.
   try {
     const known = [...BROWSERS.protectable, ...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...TRICKSTER];
-    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name);
+    for (const b of await browserdetect.findUnknownBrowsers(known)) apps.killByName(b.name, 'unknown browser (' + b.engine + ' engine) at ' + b.path);
   } catch { /* detection is best-effort; the name lists above still apply */ }
 
   // Can the extension tell us WHICH browser it's in? Older/published builds send
@@ -201,10 +288,13 @@ async function tick(store) {
       continue;
     }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
+    if ((installUntil.get(id) || 0) > now) continue; // user is installing the extension right now
     const grace = seenFreshIds.has(id) ? QUICK_GRACE_MS : GRACE_MS;
     if (now - firstSeen.get(b) < grace) continue;
     if (id === 'firefox' && await tricksterlink.closeOtherFirefox()) continue; // keeps Trickster 3's own windows
-    apps.killByName(b);
+    apps.killByName(b, 'browser without the StrictBlocker extension');
+    firstSeen.delete(b);
+    try { if (onClosed) onClosed(id, NICE[id] || b, !!INSTALL_URL[id]); } catch {}
   }
 
   // Trickster: same rule as Chrome, via its self-reported 'trickster' beats.
@@ -217,7 +307,7 @@ async function tick(store) {
     // beat - otherwise leave an older, non-reporting Trickster alone.
     if (!seenFreshIds.has('trickster')) { firstSeen.delete(b); continue; }
     if (!firstSeen.has(b)) firstSeen.set(b, now);
-    if (now - firstSeen.get(b) >= QUICK_GRACE_MS) apps.killByName(b);
+    if (now - firstSeen.get(b) >= QUICK_GRACE_MS) apps.killByName(b, 'Trickster without extension');
   }
 }
 
@@ -228,4 +318,4 @@ function closableBrowserNames() {
   return [...BROWSERS.unprotectable, ...VIRTUAL_BROWSERS, ...VIRTUAL_MACHINES].map(s => s.toLowerCase());
 }
 
-module.exports = { start, stop, closableBrowserNames };
+module.exports = { start, stop, closableBrowserNames, setOnClosed, allowInstall, holdOff };

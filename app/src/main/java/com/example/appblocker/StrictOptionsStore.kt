@@ -49,7 +49,16 @@ object StrictOptionsStore {
     // OPT-IN loosening: let StrictBlocker's own in-app updater install official
     // updates while Strict Mode is on (Strict Mode stays on through the update).
     // Off by default. Can only be switched ON while Strict Mode is off.
-    fun isAllowSelfUpdate(context: Context) = prefs(context).getBoolean(KEY_ALLOW_SELF_UPDATE, false)
+    // On by default. Existing installs that had it off get it switched on once,
+    // the first time this runs while Strict Mode is OFF (never during a lock).
+    fun isAllowSelfUpdate(context: Context): Boolean {
+        val p = prefs(context)
+        if (!p.getBoolean("self_update_default_on_v1", false) && !StrictModeStore.isActive(context)) {
+            p.edit().putBoolean(KEY_ALLOW_SELF_UPDATE, true).putBoolean("self_update_default_on_v1", true).apply()
+            return true
+        }
+        return p.getBoolean(KEY_ALLOW_SELF_UPDATE, true)
+    }
     fun setAllowSelfUpdate(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(KEY_ALLOW_SELF_UPDATE, value).apply()
 

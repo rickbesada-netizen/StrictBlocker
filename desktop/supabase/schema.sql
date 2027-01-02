@@ -61,3 +61,48 @@ alter publication supabase_realtime add table public.commands;
 
 -- Done. Create a user under Authentication - Users (or let the app sign up),
 -- then sign in from the desktop app and your phone with the same account.
+
+-- ============================================================================
+--  Settings + Strict Mode sync (added Dec 2026). Safe to run on an existing
+--  project: it only ADDS a table + one function.
+--
+--  One row per user. `data` holds sections, each owned by whoever wrote it last:
+--    strict       - the central Strict Mode (on/off, timer, methods, PIN hash,
+--                   cooldown, schedule) in a shape BOTH desktop and phone read
+--    weeklyWindow - the weekly unlock window
+--    adultFilter  - the adult-site filter on/off
+--    android      - phone-only settings (strict options, breaks, message, ...)
+--    desktop      - PC-only settings (browser enforcement, app allow-list)
+--  Clients patch ONLY the sections they changed via merge_synced_settings(), so
+--  a phone and a PC never overwrite each other's sections.
+-- ============================================================================
+create table if not exists public.synced_settings (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  data       jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+
+alter table public.synced_settings enable row level security;
+
+drop policy if exists "own synced settings" on public.synced_settings;
+create policy "own synced settings" on public.synced_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Atomic top-level merge: data = data || patch (only the given sections change).
+create or replace function public.merge_synced_settings(patch jsonb, device text default null)
+returns void
+language sql
+security invoker
+set search_path = public
+as $$
+  insert into public.synced_settings (user_id, data, updated_at, updated_by)
+  values (auth.uid(), coalesce(patch, '{}'::jsonb), now(), device)
+  on conflict (user_id) do update
+    set data = public.synced_settings.data || coalesce(excluded.data, '{}'::jsonb),
+        updated_at = now(),
+        updated_by = excluded.updated_by;
+$$;
+grant execute on function public.merge_synced_settings(jsonb, text) to authenticated;
+
+alter publication supabase_realtime add table public.synced_settings;

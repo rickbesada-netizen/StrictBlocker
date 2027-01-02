@@ -25,7 +25,7 @@ You upload two packages (both are in the `dist-store/` folder):
    - **Category:** Productivity
    - **Single purpose:** "Block websites according to the user's AppBlocker settings."
    - **Permission justifications:**
-     - `webNavigation` / `tabs` – to detect and redirect blocked page loads.
+     - `webNavigation` – to detect and redirect blocked page loads (no `tabs` permission: it isn't needed, and requesting it got the item removed in Nov 2026).
      - host access (`<all_urls>`) – blocking can apply to any site the user lists.
      - `storage` – cache the current block list so it works if the app is closed.
      - `127.0.0.1` – read the block list from the local AppBlocker app.

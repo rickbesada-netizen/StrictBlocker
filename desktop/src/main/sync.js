@@ -26,7 +26,7 @@ let supa = null;          // Supabase client
 let libMissing = false;   // true if @supabase/supabase-js isn't installed
 let lastErr = '';         // last real error, surfaced to the UI for diagnosis
 let cfgStore = null;      // app config store
-let handlers = {};        // { onRemoteConfig(data), onCommand(cmd) }
+let handlers = {};        // { onRemoteConfig(data), onCommand(cmd), onRemoteSettings(data) }
 let session = null;       // { access_token, refresh_token, user }
 let deviceId = null;
 let channels = [];
@@ -62,8 +62,32 @@ function loadLib() {
   } catch (e) { supa = null; lastErr = 'createClient: ' + (e && e.message || e); return false; }
 }
 
+// Unique per PC: computer name + a short id from Windows' MachineGuid (or the
+// Mac's hardware UUID). Two PCs with the same computer name used to share one
+// device row, so each dropped the other's changes as its own echo.
+let machineSuffix = null;
+function machineId() {
+  if (machineSuffix !== null) return machineSuffix;
+  machineSuffix = '';
+  try {
+    const { execFileSync } = require('child_process');
+    if (process.platform === 'win32') {
+      const out = execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'], { windowsHide: true }).toString();
+      const m = out.match(/MachineGuid\s+REG_SZ\s+([0-9a-f-]+)/i);
+      if (m) machineSuffix = m[1].replace(/-/g, '').slice(-4).toUpperCase();
+    } else if (process.platform === 'darwin') {
+      const out = execFileSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']).toString();
+      const m = out.match(/IOPlatformUUID" = "([0-9A-F-]+)"/i);
+      if (m) machineSuffix = m[1].replace(/-/g, '').slice(-4).toUpperCase();
+    }
+  } catch (e) {}
+  return machineSuffix;
+}
 function deviceName() {
-  try { return os.hostname() || 'This device'; } catch (e) { return 'This device'; }
+  let host = 'This device';
+  try { host = os.hostname() || host; } catch (e) {}
+  const id = machineId();
+  return id ? host + ' · ' + id : host;
 }
 function platform() {
   return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
@@ -73,7 +97,11 @@ async function init(store, hdlrs, userDataDir) {
   cfgStore = store; handlers = hdlrs || {};
   sessFile = path.join(userDataDir, 'cloud-session.json');
   idFile = path.join(userDataDir, 'device-id.json');
-  try { deviceId = JSON.parse(fs.readFileSync(idFile, 'utf8')).id; } catch (e) { deviceId = null; }
+  try {
+    const saved = JSON.parse(fs.readFileSync(idFile, 'utf8'));
+    // Registered under the old (possibly shared) name: get this PC its own row.
+    deviceId = saved.name === deviceName() ? saved.id : null;
+  } catch (e) { deviceId = null; }
   if (!loadLib()) return;
   // Restore a saved session if present.
   try {
@@ -100,6 +128,7 @@ async function onSignedIn() {
   try {
     await registerDevice();
     await pullConfig();
+    await pullSettings();
     subscribe();
   } catch (e) {}
 }
@@ -137,13 +166,50 @@ async function signOut() {
 }
 
 function uid() { return session && session.user && session.user.id; }
+function email() { return session && session.user && session.user.email; }
+
+// ---- Export / import a sign-in on a USB stick ----
+// Each sign-in token only works once, so copying THIS PC's token to a stick
+// would log this PC out. Instead, check the password and create a SEPARATE
+// sign-in just for the stick, using a throwaway client so this PC's session
+// isn't touched.
+async function createStickSignIn(password) {
+  if (!session || !email()) return { error: 'Sign in first.' };
+  if (!password) return { error: 'Enter your account password.' };
+  try {
+    const { createClient } = require('@supabase/supabase-js');
+    const c = creds();
+    // Same as the main client: Electron's Node 20 has no global WebSocket, so
+    // supabase-js throws on createClient unless we hand it the 'ws' package.
+    const opts = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+    try { opts.realtime = { transport: require('ws') }; } catch (e) {}
+    const tmp = createClient(c.url, c.anon, opts);
+    const { data, error } = await tmp.auth.signInWithPassword({ email: email(), password });
+    if (error) return { error: error.message === 'Invalid login credentials' ? 'Wrong password.' : error.message };
+    return { ok: true, account: { v: 1, email: email(), url: c.url, anon: c.anon, refresh_token: data.session.refresh_token, createdAt: Date.now() } };
+  } catch (e) { return { error: String(e && e.message || e) }; }
+}
+
+// Sign this PC in with a sign-in exported to a stick.
+async function signInWithStick(account) {
+  if (!account || !account.refresh_token) return { error: 'No sign-in on the stick.' };
+  if (!loadLib()) return { error: cloudErr() };
+  try {
+    const { data, error } = await supa.auth.refreshSession({ refresh_token: account.refresh_token });
+    if (error || !data || !data.session) return { error: (error && error.message) || 'The sign-in on the stick has expired or was already used.' };
+    session = data.session; persistSession(); await onSignedIn();
+    return { ok: true, email: email() };
+  } catch (e) { return { error: String(e && e.message || e) }; }
+}
 
 function status() {
   return {
     configured: configured(),
     signedIn: !!session,
     email: session && session.user && session.user.email || '',
-    deviceId, deviceName: deviceName()
+    deviceId, deviceName: deviceName(),
+    syncSettings: !!(cfgStore && cfgStore.get && cfgStore.get().syncSettings !== false),
+    lastError: typeof lastErr === 'string' ? lastErr : ''
   };
 }
 
@@ -162,14 +228,14 @@ async function registerDevice() {
       if (existing && existing.length) {
         deviceId = existing[0].id;
         await supa.from('devices').update({ last_seen: new Date().toISOString() }).eq('id', deviceId);
-        try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId })); } catch (e) {}
+        try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId, name: deviceName() })); } catch (e) {}
         return;
       }
     } catch (e) {}
     const { data } = await supa.from('devices')
       .insert({ user_id: uid(), name: deviceName(), platform: platform() })
       .select().single();
-    if (data) { deviceId = data.id; try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId })); } catch (e) {} }
+    if (data) { deviceId = data.id; try { fs.writeFileSync(idFile, JSON.stringify({ id: deviceId, name: deviceName() })); } catch (e) {} }
   } catch (e) {}
 }
 
@@ -208,6 +274,24 @@ function pushConfig(data) {
   }, 1200); // debounce
 }
 
+// ---- Settings + Strict Mode sync (synced_settings row, shared with the phone) ----
+async function pullSettings() {
+  if (!supa || !uid()) return;
+  try {
+    const { data } = await supa.from('synced_settings').select('data').eq('user_id', uid()).maybeSingle();
+    if (handlers.onRemoteSettings) handlers.onRemoteSettings((data && data.data) || {}, true);
+  } catch (e) {}
+}
+// Atomically merge ONLY the given sections into the row. Resolves true on success.
+async function mergeSettings(patch) {
+  if (!supa || !uid() || !patch) return false;
+  try {
+    const { error } = await supa.rpc('merge_synced_settings', { patch, device: deviceId });
+    if (error) { lastErr = 'merge_synced_settings: ' + error.message; return false; }
+    return true;
+  } catch (e) { lastErr = String(e && e.message || e); return false; }
+}
+
 // ---- Realtime ----
 function subscribe() {
   if (!supa || !uid()) return;
@@ -232,7 +316,15 @@ function subscribe() {
           if (row && row.data && handlers.onRemoteConfig) handlers.onRemoteConfig(row.data, row.updated_by);
         })
       .subscribe();
-    channels = [cmdCh, cfgCh];
+    const setCh = supa.channel('set-' + uid())
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'synced_settings', filter: 'user_id=eq.' + uid() },
+        (p) => {
+          const row = p.new;
+          if (row && row.data && handlers.onRemoteSettings) handlers.onRemoteSettings(row.data, false);
+        })
+      .subscribe();
+    channels = [cmdCh, cfgCh, setCh];
   } catch (e) {}
 }
 function unsubscribe() {
@@ -260,5 +352,6 @@ async function sendCommand(type, targetDevice) {
 
 module.exports = {
   init, status, signIn, signUp, signOut,
-  pushConfig, pullConfig, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
+  pushConfig, pullConfig, pullSettings, mergeSettings, getDeviceId: () => deviceId,
+  isSignedIn: () => !!session, email, createStickSignIn, signInWithStick, listDevices, sendCommand, removeDevice, removeOtherDevices, configured
 };

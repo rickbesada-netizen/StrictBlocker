@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "StrictBlocker Web Filter",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Enforces StrictBlocker's website blocking. Managed by the StrictBlocker app.",
   "browser_specific_settings": {
     "gecko": {
